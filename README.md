@@ -8,7 +8,7 @@
 
 --- 
 
-# T2CAN Universal Unlock v3.30.3
+# T2CAN Universal Unlock v3.30.4
 
 **Major Universal Release for Lilygo T2CAN**  
 **Release date:** 20 11 2026  
@@ -21,9 +21,14 @@ Join Discord server for more info:
 https://discord.gg/euPbYG8Npc
 
 ---
-**v3.30.3 **
-- Restore TLSSC for Model YL
-- Added Chinese Language variant
+# T2CAN Universal v3.30.4
+- Fix TSL9 mode scroll always up.
+- Correct TW text length.
+- Enable TLSSC in autosteer
+- Restore TLSSC for Model YL (test)
+- Added multi Language CH/TW
+- Added lighting settings
+- Fix wireless crash with s3xy button
 
 **v3.30.2 **	
 - Added Model S/X MCU2 HW3 profile (Compatibility with HW2.5) 
