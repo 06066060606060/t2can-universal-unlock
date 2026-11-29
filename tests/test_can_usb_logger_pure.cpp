@@ -17,9 +17,10 @@ int main() {
   assert(canUsbFormatFrame(small, sizeof(small), f) == 0);
   f.flags = 0; // Standard IDs cannot carry 29-bit identifiers.
   assert(canUsbFormatFrame(line, sizeof(line), f) == 0);
+  CanUsbFrame storage[2];
   CanUsbQueue<2> queue;
   assert(!queue.observe(f));
-  queue.start();
+  queue.start(storage);
   assert(queue.observe(f)); assert(queue.observe(f));
   assert(!queue.observe(f));
   assert(queue.seen == 3 && queue.queued == 2 && queue.dropped == 1);
@@ -30,5 +31,5 @@ int main() {
   assert(queue.pop(received) && received.sequence == 4);
   assert(!queue.pop(received));
   queue.active = false; assert(!queue.observe(f));
-  queue.start(); assert(queue.session == 2 && queue.seen == 0 && queue.count == 0);
+  queue.start(storage); assert(queue.session == 2 && queue.seen == 0 && queue.count == 0);
 }

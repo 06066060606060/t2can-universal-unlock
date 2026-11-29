@@ -46,13 +46,9 @@ class BinaryOptimizationContract(unittest.TestCase):
             header = Path(temp_dir) / "index_html.h"
             source.write_text("<!doctype html><title>TESLA UNLOCK</title>", encoding="utf-8")
             exact_limit_compressor = SimpleNamespace(compress=lambda _payload: b"x" * 100_000)
-            with (
-                mock.patch.object(BUILD_DASHBOARD, "SOURCE", source),
-                mock.patch.object(BUILD_DASHBOARD, "HEADER", header),
-                mock.patch.object(BUILD_DASHBOARD, "zopfli_gzip", exact_limit_compressor),
-            ):
+            with mock.patch.object(BUILD_DASHBOARD, "zopfli_gzip", exact_limit_compressor):
                 with self.assertRaises(SystemExit):
-                    BUILD_DASHBOARD.main()
+                    BUILD_DASHBOARD.build_dashboard(source, header)
 
     def test_embedded_dashboard_accepts_99999_bytes(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -60,12 +56,8 @@ class BinaryOptimizationContract(unittest.TestCase):
             header = Path(temp_dir) / "index_html.h"
             source.write_text("<!doctype html><title>TESLA UNLOCK</title>", encoding="utf-8")
             below_limit_compressor = SimpleNamespace(compress=lambda _payload: b"x" * 99_999)
-            with (
-                mock.patch.object(BUILD_DASHBOARD, "SOURCE", source),
-                mock.patch.object(BUILD_DASHBOARD, "HEADER", header),
-                mock.patch.object(BUILD_DASHBOARD, "zopfli_gzip", below_limit_compressor),
-            ):
-                BUILD_DASHBOARD.main()
+            with mock.patch.object(BUILD_DASHBOARD, "zopfli_gzip", below_limit_compressor):
+                BUILD_DASHBOARD.build_dashboard(source, header)
             self.assertTrue(header.exists())
 
     def test_embedded_dashboard_gzip_stays_within_build_budget(self):

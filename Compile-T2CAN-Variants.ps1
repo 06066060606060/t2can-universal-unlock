@@ -25,7 +25,9 @@ if ([string]::IsNullOrWhiteSpace($ProjectPath)) {
 $sketch = (Resolve-Path -LiteralPath $ProjectPath).ProviderPath
 $sketchFiles = @(Get-ChildItem -LiteralPath $sketch -Filter '*.ino' -File)
 if ($sketchFiles.Count -ne 1) { throw 'Expected exactly one root .ino file.' }
-foreach ($required in @('dashboard_source.html', 'zh-CN/dashboard_source_zh-CN.html', 'tools/build_dashboard.py')) {
+$dashboardSources = @('dashboard_source.html', 'zh-CN/dashboard_source.zh-CN.html',
+    'zh-TW/dashboard_source.zh-TW.html', 'tools/build_dashboard.py')
+foreach ($required in $dashboardSources) {
     if (!(Test-Path -LiteralPath (Join-Path $sketch $required) -PathType Leaf)) {
         throw "Missing project file: $required"
     }
@@ -44,19 +46,18 @@ $sketchName = $sketchFiles[0].Name
 $firmwareName = $sketchFiles[0].BaseName
 
 # Exact menu settings from the ESP32S3 Dev Module screenshot. Unspecified
-# options (CPU, flash mode and PSRAM) retain the installed board defaults.
-$options = 'FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBoot=cdc,DFUOnBoot=default,MSCOnBoot=default,DebugLevel=none,EraseFlash=none,EventsCore=1,LoopCore=1,JTAGAdapter=default,UploadMode=default'
+# options (CPU and flash mode) retain the installed board defaults.
+# LilyGO T-2CAN MCN16R8 has 8 MB OPI PSRAM; do not build with PSRAM disabled.
+$options = 'FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBoot=cdc,DFUOnBoot=default,MSCOnBoot=default,DebugLevel=none,EraseFlash=none,EventsCore=1,LoopCore=1,JTAGAdapter=default,UploadMode=default'
 $fqbn = "esp32:esp32:esp32s3:$options"
 $runRoot = Join-Path $output ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
-$failed = @()
 
 # Python receives paths as arguments, never as executable source substitutions.
-# Both languages are staged so the original dashboard/header stay untouched.
+# Stage one sketch and regenerate all three embedded dashboards there.
 $prepareCode = @'
 from pathlib import Path
 import shutil, subprocess, sys
 project, destination, output = map(lambda x: Path(x).resolve(), sys.argv[1:4])
-language = sys.argv[4]
 sketches = list(project.glob('*.ino'))
 if len(sketches) != 1:
     raise SystemExit('Expected exactly one root .ino file')
@@ -67,66 +68,60 @@ def ignore(directory, names):
             or (Path(directory) / n).resolve() in excluded]
 staged = destination / sketches[0].stem
 shutil.copytree(project, staged, ignore=ignore)
-if language == 'zh-CN':
-    shutil.copyfile(project / 'zh-CN/dashboard_source_zh-CN.html', staged / 'dashboard_source.html')
 subprocess.run([sys.executable, str(staged / 'tools/build_dashboard.py')], check=True)
 print(staged)
 '@
 
 Write-Host "Project: $sketch"
 Write-Host "Board: $fqbn"
-foreach ($language in @('en', 'zh-CN')) {
-    $destination = Join-Path $runRoot $language
-    $buildPath = Join-Path $destination 'build'
-    $artifacts = Join-Path $destination 'firmware'
-    $log = Join-Path $destination 'compile.log'
-    $compileSketch = Join-Path (Join-Path $destination 'work') $firmwareName
-    $suffix = if ($language -eq 'zh-CN') { '.zh-CN' } else { '' }
-    $releaseName = "$firmwareName$suffix"
-    $cliArgs = @('compile', '--fqbn', $fqbn, '--build-path', $buildPath, '--output-dir', $artifacts, $compileSketch)
-    Write-Host "`n=== $language ==="
-    Write-Host "Final OTA: $(Join-Path $finalBuild "$releaseName.OTA.bin")"
-    Write-Host "Final fullflash: $(Join-Path $finalBuild "$releaseName.FULLFLASH.merged.bin")"
-    if ($DryRun) {
-        Write-Host 'Plan: isolated sketch copy, regenerate index_html.h for this language, then compile.'
-        Write-Host ('Command: "{0}" {1}' -f $cli, (($cliArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '))
-        continue
-    }
-    try {
-        New-Item -ItemType Directory -Path $destination, $buildPath, $artifacts -Force | Out-Null
-        $prepared = & $pythonExe -c $prepareCode $sketch (Join-Path $destination 'work') $output $language
-        if ($LASTEXITCODE -ne 0) { throw "Dashboard preparation failed (exit $LASTEXITCODE)." }
-        $prepared | ForEach-Object { Write-Host $_ }
-        if ($PrepareOnly) { continue }
-        $previousPreference = $ErrorActionPreference
-        try {
-            $ErrorActionPreference = 'Continue'
-            & $cli @cliArgs 2>&1 | Tee-Object -FilePath $log
-            $result = $LASTEXITCODE
-        } finally { $ErrorActionPreference = $previousPreference }
-        if ($result -ne 0) { throw "Compiler exit $result. Log: $log" }
-        $publishFiles = @(
-            @{ Source = "$sketchName.bin"; Target = "$releaseName.OTA.bin" },
-            @{ Source = "$sketchName.merged.bin"; Target = "$releaseName.FULLFLASH.merged.bin" }
-        )
-        foreach ($file in $publishFiles) {
-            $original = Join-Path $artifacts $file.Source
-            if (!(Test-Path -LiteralPath $original -PathType Leaf) -or (Get-Item -LiteralPath $original).Length -eq 0) {
-                throw "Missing or empty compiler output: $original"
-            }
-        }
-        New-Item -ItemType Directory -Path $finalBuild -Force | Out-Null
-        foreach ($file in $publishFiles) {
-            Copy-Item -LiteralPath (Join-Path $artifacts $file.Source) -Destination (Join-Path $finalBuild $file.Target) -Force
-        }
-        Write-Host "SUCCESS: $language. OTA and fullflash copied to $finalBuild" -ForegroundColor Green
-    } catch {
-        $failed += $language
-        Write-Host "FAILED: $language. $_" -ForegroundColor Red
-    }
+$buildPath = Join-Path $runRoot 'build'
+$artifacts = Join-Path $runRoot 'firmware'
+$log = Join-Path $runRoot 'compile.log'
+$compileSketch = Join-Path (Join-Path $runRoot 'work') $firmwareName
+$cliArgs = @('compile', '--fqbn', $fqbn, '--build-path', $buildPath, '--output-dir', $artifacts, $compileSketch)
+
+Write-Host 'Dashboard languages: English, zh-CN, zh-TW'
+Write-Host "Final OTA: $(Join-Path $finalBuild "$firmwareName.OTA.bin")"
+Write-Host "Final fullflash: $(Join-Path $finalBuild "$firmwareName.FULLFLASH.merged.bin")"
+if ($DryRun) {
+    Write-Host 'Plan: prepare an isolated sketch with all three dashboards, then compile once.'
+    Write-Host ('Command: "{0}" {1}' -f $cli, (($cliArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '))
+    exit 0
 }
-if ($failed.Count -gt 0) { Write-Host ('Failed: ' + ($failed -join ', ')) -ForegroundColor Red; exit 1 }
-if ($DryRun) { Write-Host "`nDry run complete. No files changed and no compilation started." }
-elseif ($PrepareOnly) { Write-Host "`nBoth language sketches prepared without compiling: $runRoot" }
-else { Write-Host "`nBoth variants compiled. Final binaries: $finalBuild. Logs and work files: $runRoot" }
+try {
+    New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
+    $prepared = & $pythonExe -c $prepareCode $sketch (Join-Path $runRoot 'work') $output
+    if ($LASTEXITCODE -ne 0) { throw "Dashboard preparation failed (exit $LASTEXITCODE)." }
+    $prepared | ForEach-Object { Write-Host $_ }
+    if ($PrepareOnly) {
+        Write-Host "Multilingual sketch prepared without compiling: $compileSketch"
+        exit 0
+    }
+    New-Item -ItemType Directory -Path $buildPath, $artifacts -Force | Out-Null
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $cli @cliArgs 2>&1 | Tee-Object -FilePath $log
+        $result = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previousPreference }
+    if ($result -ne 0) { throw "Compiler exit $result. Log: $log" }
+    $publishFiles = @(
+        @{ Source = "$sketchName.bin"; Target = "$firmwareName.OTA.bin" },
+        @{ Source = "$sketchName.merged.bin"; Target = "$firmwareName.FULLFLASH.merged.bin" }
+    )
+    foreach ($file in $publishFiles) {
+        $original = Join-Path $artifacts $file.Source
+        if (!(Test-Path -LiteralPath $original -PathType Leaf) -or (Get-Item -LiteralPath $original).Length -eq 0) {
+            throw "Missing or empty compiler output: $original"
+        }
+    }
+    New-Item -ItemType Directory -Path $finalBuild -Force | Out-Null
+    foreach ($file in $publishFiles) {
+        Copy-Item -LiteralPath (Join-Path $artifacts $file.Source) -Destination (Join-Path $finalBuild $file.Target) -Force
+    }
+    Write-Host "Multilingual firmware compiled. Final binaries: $finalBuild. Logs and work files: $runRoot" -ForegroundColor Green
+} catch {
+    Write-Host "FAILED: $_" -ForegroundColor Red
+    exit 1
+}
 exit 0

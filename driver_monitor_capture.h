@@ -142,7 +142,7 @@ static void driverMonitorFreeBuffers() {
   driverMonitorArchive = nullptr;
 }
 
-static bool driverMonitorCaptureInit() {
+static bool driverMonitorCaptureInit(bool allowInternalFallback = true) {
   if (driverMonitorPreRing && driverMonitorArchive) return true;
 
   const size_t preBytes = sizeof(DriverMonitorSample) * DRIVER_MONITOR_PRE_CAPACITY;
@@ -155,6 +155,12 @@ static bool driverMonitorCaptureInit() {
   if (!psram) {
     if (pre) free(pre);
     if (archive) free(archive);
+    // Startup reserves internal RAM for Wi-Fi/BLE. An explicit capture request
+    // retains the historical fallback, but optional boot capture is PSRAM-only.
+    if (!allowInternalFallback) {
+      driverMonitorInitError = true;
+      return false;
+    }
     pre = (DriverMonitorSample *)malloc(preBytes);
     archive = (DriverMonitorRecord *)malloc(archiveBytes);
   }

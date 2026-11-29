@@ -364,5 +364,58 @@ int main() {
   c = repeatRollover.service(inputs(repeatDue, true, true));
   assert(c.kind == TSL9_INPUT_COMMAND_STEP_PURE && c.step == 0u);
 
+
+  // TSL9 must balance an accepted + even when it immediately clears the nag.
+  // Exercise both wheels, all warning-clear positions, and Model S/X's pair.
+  for (uint8_t mode = 0; mode < 2; ++mode) {
+    for (uint8_t pattern = 0; pattern < 2; ++pattern) {
+      const uint8_t length = pattern == TSL9_INPUT_PATTERN_PAIR_PURE ? 2 : 4;
+      for (uint8_t clearStep = 1; clearStep < length; ++clearStep) {
+        Tsl9InputSchedulerPure balanced;
+        auto in = inputs(1000000u, true, true);
+        in.mode = mode;
+        in.sequencePattern = pattern;
+        in.completeSequenceOnWarningClear = true;
+        int sum = 0;
+        for (uint8_t step = 0; step < length; ++step) {
+          in.nowMs = 1000000u + step * 100u;
+          in.warningActive = step < clearStep;
+          auto command = balanced.service(in);
+          assert(command.kind == TSL9_INPUT_COMMAND_STEP_PURE);
+          assert(command.step == step);
+          const int tick = mode == 0 ? command.leftTick : command.rightTick;
+          sum += tick;
+          uint8_t payload[8] = {};
+          tsl9InputApplyCommandPure(command, payload);
+          assert(tsl9InputDecodeSignedSixBitPure(payload[mode == 0 ? 2 : 3]) == tick);
+          balanced.onCommandResult(command, true, in.nowMs, 0u);
+        }
+        assert(sum == 0);
+        assert(balanced.snapshot(in.nowMs).successCount == 1);
+        in.nowMs += 5000;
+        assert(balanced.service(in).kind == TSL9_INPUT_COMMAND_NONE_PURE);
+      }
+    }
+    // Completion never overrides AP-off, CAN stop, stale stock or manual input.
+    for (uint8_t stop = 0; stop < 4; ++stop) {
+      Tsl9InputSchedulerPure guarded;
+      auto in = inputs(2000000u, true, true);
+      in.mode = mode;
+      in.completeSequenceOnWarningClear = true;
+      auto command = guarded.service(in);
+      guarded.onCommandResult(command, true, in.nowMs, 0u);
+      in.nowMs += 100;
+      in.warningActive = false;
+      if (stop == 0) in.enabled = false;
+      if (stop == 1) in.txAllowed = false;
+      if (stop == 2) in.templateFresh = false;
+      if (stop == 3) guarded.observeManualTicks(1, 0, in.nowMs);
+      command = guarded.service(in);
+      assert(command.kind != TSL9_INPUT_COMMAND_STEP_PURE);
+      assert(command.leftTick == 0 && command.rightTick == 0);
+      assert(!guarded.snapshot(in.nowMs).active);
+    }
+  }
+
   return 0;
 }

@@ -25,7 +25,14 @@ CanUsbQueue<512> canUsbQueue;
 struct twai_status_info_t{uint32_t rx_missed_count=3,rx_overrun_count=1;};
 int twai_get_status_info(twai_status_info_t*){return ESP_OK;}
 uint32_t millis(){return now;}
-bool canUsbRequestMode(bool){return true;}
+bool allocationFails=false;
+int liveStorage=0,modeRequests=0;
+CanUsbFrame *canUsbAllocateCaptureStorage(){
+ if(allocationFails)return nullptr;
+ assert(++liveStorage==1);return new CanUsbFrame[512];
+}
+void canUsbFreeStorage(CanUsbFrame *frames){assert(--liveStorage==0);delete[] frames;}
+bool canUsbRequestMode(bool){++modeRequests;return true;}
 struct Finished{};
 int scenario=0,startCount=0,ctrlCount=0,steps=0,flushes=0;
 bool disconnectedOnce=false,done=false;
@@ -48,7 +55,7 @@ struct FakeSerial{
     lines.push_back(currentLine);const std::string line=currentLine;currentLine.clear();
     if(line.rfind("@START,",0)==0){++startCount;injectFrames();if(scenario==1)now=2000;}
     if(line.rfind("@CTRL,",0)==0){++ctrlCount;if((scenario==0&&ctrlCount==1)||(scenario==1&&ctrlCount==2)||(scenario==2&&startCount==2))add("LOGGER STOP\n");}
-    if(line.rfind("@STOP,",0)==0){done=true;}
+    if(line.rfind("@STOP,",0)==0||line=="@ERROR,psram_unavailable\n"){done=true;}
    }
   }
   if(scenario==2&&startCount==1&&!disconnectedOnce&&currentLine.rfind("@CA",0)==0){
@@ -66,7 +73,7 @@ void vTaskDelay(int ticks){
 '''
 code += (ROOT / 'can_usb_logger_task.h').read_text().replace('#pragma once', '')
 code += r'''
-void reset(int value){scenario=value;startCount=ctrlCount=steps=flushes=0;disconnectedOnce=done=false;lines.clear();now=0;canUsbCapturing=false;canUsbQueue={};Serial={};Serial.add("LOGGER START PASSIVE\n");}
+void reset(int value){scenario=value;assert(liveStorage==0);allocationFails=value==3;modeRequests=0;startCount=ctrlCount=steps=flushes=0;disconnectedOnce=done=false;lines.clear();now=0;canUsbCapturing=false;canUsbQueue={};Serial={};Serial.add("LOGGER START PASSIVE\n");}
 void run(){try{canUsbTask(nullptr);}catch(const Finished&){}assert(done);}
 void verifyFinal(int expectedSession){
  size_t start=lines.size(),stop=lines.size(),lastCan=0;int count=0;
@@ -75,7 +82,7 @@ void verifyFinal(int expectedSession){
  for(size_t i=0;i<lines.size();++i){if(lines[i].rfind(startPrefix,0)==0)start=i;if(lines[i].rfind(canPrefix,0)==0){++count;lastCan=i;assert(i>start);}if(lines[i].rfind("@STOP,",0)==0)stop=i;}
  assert(count==3&&lastCan<stop);
  assert(lines[stop]=="@STOP,"+std::to_string(expectedSession)+",3,3,0,0\n");
- assert(!canUsbCapturing&&!canUsbQueue.active&&canUsbQueue.count==0);
+ assert(!canUsbCapturing&&!canUsbQueue.active&&canUsbQueue.count==0&&!canUsbQueue.frames&&liveStorage==0);
 }
 int main(){
  reset(0);run();verifyFinal(1);
@@ -89,6 +96,7 @@ int main(){
  assert(Serial.output.find("@ERROR,unknown_command")==std::string::npos);
  // A truncated old frame is separated by a newline and a fresh HELLO.
  assert(Serial.output.find("\n@HELLO,1,v3.29.1\n",Serial.output.find("@CA"))!=std::string::npos);
+ reset(3);run();assert(startCount==0&&modeRequests==0&&liveStorage==0);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='can-usb-task-') as directory:

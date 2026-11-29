@@ -1,7 +1,7 @@
 (()=>{
   const send=value=>Promise.resolve(new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}}));
   const query=new URLSearchParams(location.search),requestedModel=Number(query.get('previewModel'));
-  const model=[1,2,3,4,5].includes(requestedModel)?requestedModel:1;
+  const model=[1,2,3,4,5].includes(requestedModel)?requestedModel:3;
   const topology=model===1?1:Number(query.get('previewTopology'))===3?3:2;
   const turn=topology===3?0:model===4&&Number(query.get('previewTurn'))!==1?2:1;
   let ap=['OFF','AUTOSTEER','NOA'].includes(query.get('previewAp'))?query.get('previewAp'):'NOA';
@@ -90,4 +90,64 @@
     }
     return send({ok:true});
   };
+})();
+
+// Offline Lighting preview only: no vehicle or controller is contacted.
+(()=>{
+  const original=window.fetch;
+  const saved={apForcedHighBeam:false,highBeamStrobe:false,rearFogStrobe:false,dynamicBrakeMode:0};
+  const reply=(value,status=200)=>Promise.resolve(new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}}));
+  window.fetch=(input,init={})=>{
+    const u=new URL(typeof input==='string'?input:input.url,location.href),path=u.pathname.replace(/^\/[A-Za-z]:/,'');
+    if(path!=='/api/lighting/stats'&&path!=='/api/lighting/update')return original(input,init);
+    const state=window.__t2PreviewState||{},model=state.model??window.__t2ProfileId??6,topology=state.topology??2;
+    const supported=model!==6&&topology!==3,stalkSupported=supported&&state.turn===1;
+    if(window.__t2DemoRequests)window.__t2DemoRequests.push({path,query:u.search,method:init.method||'GET'});
+    if(path.endsWith('/update')){
+      if(!supported)return reply({error:'lighting-not-supported-for-profile-topology'},409);
+      if(init.method!=='POST')return reply({error:'method-not-allowed'},405);
+      const next={...saved};
+      for(const [key,value] of u.searchParams){
+        if(!Object.hasOwn(saved,key)||!(key==='dynamicBrakeMode'?['0','1','2']:['0','1']).includes(value))return reply({error:'invalid-setting'},400);
+        if(['apForcedHighBeam','highBeamStrobe'].includes(key)&&value==='1'&&!stalkSupported)return reply({error:'stalk-required'},409);
+        next[key]=key==='dynamicBrakeMode'?Number(value):value==='1';
+      }
+      Object.assign(saved,next);
+    }
+    return reply({ok:true,...saved,supported,stalkSupported,bus:!supported?'Unavailable':model===1?'CAN B':'CAN A',apActive:state.ap!=='OFF',running:false,highBeamStrobeRunning:false,rearFogStrobeRunning:false,txOk:0,txFail:0});
+  };
+})();
+
+// Offline Force injection settings; no CAN frame or TX is fabricated.
+(()=>{
+ const original=window.fetch;let force=false,interval=150;
+ const send=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
+ async function status(input,init){const s=await (await original(input,init)).json(),f=await (await original('/api/features/status')).json(),model=window.__t2PreviewState?.model??window.__t2ProfileId;return {...s,restoreForce:force,restoreIntervalMs:interval,restoreTxOk:0,restoreTxFail:0,restoreTemplateValid:false,tlsscRestore:!!f.tlsscRestore,restoreSupported:!!f.tlsscRestoreSupported,restoreBus:[1,6].includes(model)?'CAN A':'CAN B'};}
+ window.fetch=async(input,init={})=>{
+  const u=new URL(typeof input==='string'?input:input.url,location.href),path=u.pathname.replace(/^\/[A-Za-z]:/,'');
+  if(path==='/api/lab/service-mode/stats')return send(await status(input,init));
+  if(path!=='/api/service-mode/force')return original(input,init);
+  window.__t2DemoRequests?.push({path,query:u.search,method:init.method||'GET'});
+  const enabled=u.searchParams.get('enabled'),raw=u.searchParams.get('intervalMs')??'',ms=Number(raw);
+  if(init.method!=='POST')return send({error:'method-not-allowed'},405);
+  if(!['0','1'].includes(enabled)||!/^\d{1,5}$/.test(raw)||ms<10||ms>60000)return send({error:'invalid-force-settings'},400);
+  const f=await (await original('/api/features/status')).json();if(enabled==='1'&&!f.tlsscRestoreSupported)return send({error:'restore-not-supported'},409);
+  force=enabled==='1';interval=ms;return send(await status('/api/lab/service-mode/stats',{}));
+ };
+})();
+
+(()=>{
+ const original=window.fetch;let enabled=false;
+ window.fetch=async(input,init={})=>{
+  const u=new URL(typeof input==='string'?input:input.url,location.href),path=u.pathname.replace(/^\/[A-Za-z]:/,'');
+  if(path!=='/api/r79/stats'&&path!=='/api/r79/smart-summon')return original(input,init);
+  const supported=(window.__t2PreviewState?.model??window.__t2ProfileId)!==6;
+  if(path.endsWith('/smart-summon')){
+   window.__t2DemoRequests?.push({path,query:u.search,method:init.method||'GET'});
+   const raw=u.searchParams.get('enabled');let error=init.method!=='POST'?'method-not-allowed':!['0','1'].includes(raw)?'invalid-enabled':raw==='1'&&!supported?'0x3F8-not-supported-on-model-sx':'';
+   if(error)return new Response(JSON.stringify({error}),{status:error==='method-not-allowed'?405:error==='invalid-enabled'?400:409,headers:{'Content-Type':'application/json'}});
+   enabled=raw==='1';
+  }
+  const s=await(await original('/api/r79/stats')).json();return new Response(JSON.stringify({...s,smartSummonSupported:supported,smartSummonEnabled:enabled&&supported}),{status:200,headers:{'Content-Type':'application/json'}});
+ };
 })();

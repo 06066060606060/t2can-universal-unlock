@@ -1,5 +1,6 @@
 #pragma once
 #include "text_format_arduino.h"
+#include "dashboard_language.h"
 
 // WEB API / OTA / DASHBOARD SERVICE
 // Kept in the same translation unit to preserve proven runtime behavior.
@@ -992,6 +993,7 @@ static String r79StatsToJson() {
   String s;
   s.reserve(760);
   JsonWriterArduino jw(s);
+
   jw.boolean("fixedPolicy", true);
   jw.u32("mode", transportMode);
   jw.string("modeName", transportMode == R79_MODE_2_PURE ? "Mode 2" : "Mode 1");
@@ -1162,6 +1164,11 @@ static String systemStatsToJson() {
   const bool canBRecordCurrent =
       canBusOffPersistenceBoot[1] == CAN_BUS_OFF_BOOT_CURRENT;
   jw.string("fwVersion", FW_VERSION);
+  jw.string("radioDiagnostic",S3XY_RADIO_DIAGNOSTIC);
+  jw.u32("psramTotalBytes",uint32_t(heap_caps_get_total_size(MALLOC_CAP_SPIRAM)));
+  jw.u32("psramFreeBytes",uint32_t(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+  jw.u32("internalFreeHeap",uint32_t(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)));
+  jw.u32("internalLargestHeapBlock",uint32_t(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)));
   jw.u32("freeHeap", freeHeap);
   jw.u32("minFreeHeap", minFreeHeap);
   jw.u32("largestHeapBlock", largestHeapBlock);
@@ -1744,6 +1751,7 @@ static bool httpS3xyRequireBluetooth() {
 }
 
 static void httpS3xyBluetoothEnable() {
+  s3xyRadioTrace("enable-request");
   // If an OFF transition is still draining, finish that serialized shutdown
   // before starting a fresh same-boot BLE runtime. Also repair the defensive
   // edge case where the master flag is already OFF but the mapper still exists.
@@ -3249,12 +3257,15 @@ static void httpFeatureTlsscRestore() {
     server.send(409, "application/json", "{\"ok\":false,\"error\":\"restore not allowed for current state/profile\"}");
     return;
   }
+  if(!canTxBarrierMutex||xSemaphoreTake(canTxBarrierMutex,pdMS_TO_TICKS(100))!=pdTRUE){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}
   next.restore = enabled;
   if (!featureCfgPersistCandidate(next)) {
+    xSemaphoreGive(canTxBarrierMutex);
     server.send(500, "application/json", "{\"ok\":false,\"error\":\"Settings could not be saved\"}");
     return;
   }
   featureCfgRuntimeRestore(next);
+  xSemaphoreGive(canTxBarrierMutex);
   server.send(200, "application/json", v3FeaturePolicyJson());
 }
 
@@ -3457,7 +3468,13 @@ static void httpRebootT2Can() {
 static void httpRoot() {
   server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Cache-Control", "no-store");
-  server.send_P(200, "text/html", (const char*)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
+  server.sendHeader("Content-Language", dashboardLanguageCode());
+  if (dashboardLanguage == 2u)
+    server.send_P(200, "text/html", (const char*)INDEX_HTML_TW_GZ, INDEX_HTML_TW_GZ_LEN);
+  else if (dashboardLanguage == 1u)
+    server.send_P(200, "text/html", (const char*)INDEX_HTML_ZH_GZ, INDEX_HTML_ZH_GZ_LEN);
+  else
+    server.send_P(200, "text/html", (const char*)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
 }
 static void httpAppleTouchIcon() {
   server.sendHeader("Cache-Control", "no-cache");
@@ -3866,6 +3883,61 @@ static void httpDasTelemetryStats() {
 }
 
 
+static bool dcasParseNumber(const String &s,uint16_t maximum,uint16_t &value){
+  if(s.length()==0u||s.length()>3u)return false;value=0u;
+  for(unsigned i=0;i<s.length();++i){if(s[i]<'0'||s[i]>'9')return false;value=uint16_t(value*10u+uint16_t(s[i]-'0'));if(value>maximum)return false;}return true;
+}
+static void httpMaxOffsetStats(){server.send(200,"application/json",dcasStatsJson());}
+static void httpMaxOffsetUpdate(){
+  if(!dcasSupported()){server.send(409,"application/json","{\"error\":\"unsupported-profile\"}");return;}
+  DcasConfig c=dcasSnapshot();unsigned count=0u;
+  for(const char *key:{"enabled","dcas","addw","percent","profile"})if(server.hasArg(key))++count;
+  if(count==0u||unsigned(server.args())!=count){server.send(400,"application/json","{\"error\":\"invalid-setting\"}");return;}
+  for(const char *key:{"enabled","dcas","addw"})if(server.hasArg(key)){
+    const String raw=server.arg(key);if(raw!="0"&&raw!="1"&&raw!="false"&&raw!="true"){server.send(400,"application/json","{\"error\":\"invalid-bool\"}");return;}
+    const bool enabled=raw=="1"||raw=="true";if(key[0]=='e')c.offsetEnabled=enabled;else if(key[0]=='a')c.addw=enabled;else c.clear=enabled;
+  }
+  if(server.hasArg("percent")){uint16_t v;if(!dcasParseNumber(server.arg("percent"),63u,v)||!maxOffsetPercentAllowedPure(uint8_t(v))){server.send(400,"application/json","{\"error\":\"invalid-percent\"}");return;}c.percent=uint8_t(v);}
+  if(server.hasArg("profile")){uint16_t v;if(!dcasParseNumber(server.arg("profile"),255u,v)||(v!=255u&&!drivingProfileAllowedPure(uint8_t(v)))){server.send(400,"application/json","{\"error\":\"invalid-profile\"}");return;}c.profile=uint8_t(v);}
+  if(!dcasSave(c)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}httpMaxOffsetStats();
+}
+
+
+static void httpFsdSettingsStats() {
+  const uint32_t epoch=canTxEpochSnapshot(), now=(uint32_t)millis();
+  String json; JsonWriterArduino jw(json);
+  portENTER_CRITICAL(&fsdSettingsMux);
+  const bool enabled=fsdSettingsEnabled, doorButton=fsdSettingsDoorButton; const uint8_t values=fsdSettingsValues;
+  uint8_t stock[8]; bool fresh[2]; uint32_t ok=fsdSettingsTxOk,fail=fsdSettingsTxFail;
+  memcpy(stock,fsdSettingsStock,sizeof(stock));
+  for(uint8_t i=0;i<2;i++) fresh[i]=fsdSettingsSeen[i] && epoch!=0u && fsdSettingsEpoch[i]==epoch && now-fsdSettingsMs[i]<=3000u;
+  portEXIT_CRITICAL(&fsdSettingsMux);
+  jw.boolean("ok",true);jw.boolean("supported",fsdSettingsSupported());jw.boolean("driverDoorButton",doorButton);jw.boolean("suspendDuringAp",doorButton);jw.boolean("apBlocked",false);jw.boolean("driverDoorAvailable",fsdSettingsSupported()&&doorButton&&!fsdSettingsDoorBlocked());jw.boolean("enabled",enabled);jw.u32("values",values);
+  for(uint8_t i=0;i<8;i++){String key="stock";key+=i;jw.u32(key.c_str(),stock[i]);}
+  jw.boolean("mux0Fresh",fresh[0]);jw.boolean("mux2Fresh",fresh[1]);jw.u32("txOk",ok);jw.u32("txFail",fail);
+  portENTER_CRITICAL(&fsdSettingsMux);const uint8_t profile=fsdDriverProfileIndex;const bool profileFresh=fsdDriverProfileSeen&&epoch!=0u&&epoch==fsdDriverProfileEpoch&&uint32_t(now-fsdDriverProfileMs)<=3000u;portEXIT_CRITICAL(&fsdSettingsMux);
+  jw.boolean("driverProfileFresh",profileFresh);jw.u32("driverProfileIndex",profile);
+  jw.finish();server.send(200,"application/json",json);
+}
+static void httpFsdSettingsUpdate() {
+  bool enabled;
+  portENTER_CRITICAL(&fsdSettingsMux);bool doorButton=fsdSettingsDoorButton;portEXIT_CRITICAL(&fsdSettingsMux);
+  // Legacy API alias maps to the replacement door-button setting.
+  if(server.hasArg("driverDoorButton")){
+    if(!httpBoolArg("driverDoorButton",doorButton)){server.send(400,"application/json","{\"error\":\"invalid-driverDoorButton\"}");return;}
+  }else if(server.hasArg("suspendDuringAp")&&!httpBoolArg("suspendDuringAp",doorButton)){server.send(400,"application/json","{\"error\":\"invalid-suspendDuringAp\"}");return;}
+  const String raw=server.arg("values");
+  int values=0;
+  if(!httpBoolArg("enabled",enabled) || raw.length()==0 || raw.length()>3) {server.send(400,"application/json","{\"error\":\"invalid-settings\"}");return;}
+  for(unsigned int i=0;i<raw.length();i++){if(raw[i]<'0'||raw[i]>'9'){server.send(400,"application/json","{\"error\":\"invalid-values\"}");return;}values=values*10+raw[i]-'0';}
+  if(values!=0&&values!=2){server.send(400,"application/json","{\"error\":\"invalid-values\"}");return;}
+  if((enabled||doorButton)&&!fsdSettingsSupported()){server.send(409,"application/json","{\"error\":\"unsupported-profile\"}");return;}
+  if(!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex,pdMS_TO_TICKS(100))!=pdTRUE){server.send(409,"application/json","{\"error\":\"tx-busy\"}");return;}
+  if(!fsdSettingsSave(enabled,(uint8_t)values,doorButton)){xSemaphoreGive(canTxBarrierMutex);server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+  portENTER_CRITICAL(&fsdSettingsMux);fsdSettingsEnabled=enabled;fsdSettingsDoorButton=doorButton;fsdSettingsValues=(uint8_t)values;portEXIT_CRITICAL(&fsdSettingsMux);
+  xSemaphoreGive(canTxBarrierMutex);httpFsdSettingsStats();
+}
+
 static bool httpRequireLab() {
   return true; // Compatibility wrapper; the LAB master gate has been retired.
 }
@@ -3955,6 +4027,8 @@ static bool serviceModeValidateCanA(struct can_frame *, void *context) {
 static bool serviceModeValidateCanB(twai_message_t *, void *context) {
   return serviceModeValidateRoute(*static_cast<uint8_t *>(context));
 }
+#include "lighting/lighting_web.h"
+
 static void httpServiceModeStats() {
   const uint8_t bus = serviceModeBodyBus();
   String json;
@@ -3964,9 +4038,19 @@ static void httpServiceModeStats() {
   jw.boolean("available", labMenuEnabled && bus != 0u &&
       !canTxAdministrativeHold && (bus == 1u ? mcpReady : twaiReady));
   jw.string("bus", bus == 1u ? "CAN A" : bus == 2u ? "CAN B" : "Unavailable");
+  portENTER_CRITICAL(&tlsscRestoreMux);
+  const uint32_t ok=tlsscRestoreTxOk,fail=tlsscRestoreTxFail;
+  portEXIT_CRITICAL(&tlsscRestoreMux);
+  jw.u32("restoreTxOk",ok);jw.u32("restoreTxFail",fail);
+  jw.string("restoreBus",tlsscRestoreBus()==1u?"CAN A":tlsscRestoreBus()==2u?"CAN B":"Unavailable");
+  jw.boolean("tlsscRestore",tlsscRestoreEnabled);jw.boolean("restoreSupported",activeProfileTlsscRestoreSupported());
+  eapNrStatsAppend(jw);
   jw.finish();
   server.send(200, "application/json", json);
 }
+
+
+
 static void httpServiceModeSend() {
   if (!httpRequireLab()) return;
   bool enabled = false;
@@ -4261,62 +4345,9 @@ static void httpPreheatSet() {
   server.send(200, "application/json", preheatStatsToJson());
 }
 
-static String fsdLabStatsToJson() {
-  FsdLabSignal signals[2];
-  portENTER_CRITICAL(&fsdLabMux);
-  signals[0] = fsdLabSignals[0];
-  signals[1] = fsdLabSignals[1];
-  const bool pauseOnAp = fsdLabPauseOnAp;
-  portEXIT_CRITICAL(&fsdLabMux);
-  const uint32_t now = (uint32_t)millis();
-  String json;
-  JsonWriterArduino jw(json);
-  jw.boolean("ok", true);
-  jw.boolean("supported", fsdLabSupported());
-  jw.boolean("labEnabled", labMenuEnabled);
-  jw.boolean("pauseOnAp", pauseOnAp);
-  jw.boolean("apBlocked", fsdLabApBlocked());
-  jw.boolean("enableEcho", signals[0].enabled);
-  jw.u32("enableValue", signals[0].value);
-  jw.i32("enableOriginal", signals[0].stockValid ? signals[0].stock : -1);
-  jw.u32("enableAgeMs", signals[0].stockValid ? (uint32_t)(now - signals[0].stockMs) : 999999u);
-  jw.u32("enableRx", signals[0].rx);
-  jw.u32("enableTxOk", signals[0].txOk);
-  jw.u32("enableTxFail", signals[0].txFail);
-  jw.boolean("profileEcho", signals[1].enabled);
-  jw.u32("profileValue", signals[1].value);
-  jw.i32("profileOriginal", signals[1].stockValid ? signals[1].stock : -1);
-  jw.u32("profileAgeMs", signals[1].stockValid ? (uint32_t)(now - signals[1].stockMs) : 999999u);
-  jw.u32("profileRx", signals[1].rx);
-  jw.u32("profileTxOk", signals[1].txOk);
-  jw.u32("profileTxFail", signals[1].txFail);
-  jw.finish();
-  return json;
-}
-static void httpFsdLabStats() {
-  server.send(200, "application/json", fsdLabStatsToJson());
-}
-static void httpFsdLabUpdate() {
-  const String field = server.arg("field");
-  const String value = server.arg("value");
-  bool enabled = false;
-  if ((field != "enable" && field != "profile" && field != "pauseOnAp") ||
-      !httpBoolArg("enabled", enabled) ||
-      (value != "0" && value != "1" && !(field == "profile" && value == "2"))) {
-    server.send(400, "application/json", "{\"error\":\"Invalid FSD field, enabled or value\"}");
-    return;
-  }
-  if (!fsdLabSupported() || (enabled && !labMenuEnabled)) {
-    server.send(409, "application/json", "{\"error\":\"Requires LAB and Chassis CAN B; unavailable on Model S/X\"}");
-    return;
-  }
-  if (!(field == "pauseOnAp" ? fsdLabSetPauseOnAp(enabled) :
-        fsdLabApply(field == "enable" ? 0u : 1u, enabled, (uint8_t)value.toInt()))) {
-    server.send(503, "application/json", "{\"error\":\"FSD update unavailable\"}");
-    return;
-  }
-  server.send(200, "application/json", fsdLabStatsToJson());
-}
+
+
+
 
 static void writeNagHumanV1ConfigJson(JsonWriterArduino &jw,
                                       const ModeHBaseConfigPure &config) {
@@ -4513,7 +4544,17 @@ static void httpR79ApControlUpdate() {
   server.send(200, "application/json", r79ApControlStatsToJson());
 }
 
+static void httpParkTxBlockStats(){
+  String json;JsonWriterArduino jw(json);jw.boolean("ok",true);jw.boolean("enabled",parkTxIsEnabled());jw.boolean("blocked",parkTxIsBlocked());jw.boolean("purgePending",__atomic_load_n(&parkTxPurgePending,__ATOMIC_ACQUIRE));jw.finish();server.send(200,"application/json",json);
+}
+static void httpParkTxBlockUpdate(){
+  bool enabled;if(server.args()!=1||!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}
+  if(!parkTxSave(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}
+  httpParkTxBlockStats();
+}
 static void httpR79Stats() { server.send(200, "application/json", r79StatsToJson()); }
+
+
 static void httpR79Update() {
   if (server.hasArg("hw3Enabled")) {
     // One scalar transaction; do not partially commit a mixed settings request.
@@ -5870,7 +5911,10 @@ static void webTask(void *arg) {
   T2CAN_SERIAL_PRINTF("AP: SSID=%s IP=%s\n", wifiApActiveSsid.c_str(), ip.toString().c_str());
 #endif
 
+  dashboardLanguageLoad();
   server.on("/", HTTP_GET, httpRoot);
+  server.on("/api/dashboard/language", HTTP_GET, httpDashboardLanguageStats);
+  server.on("/api/dashboard/language", HTTP_POST, httpDashboardLanguageUpdate);
   server.on("/apple-touch-icon.png", HTTP_GET, httpAppleTouchIcon);
   server.on("/fonts/geist-lab.woff2", HTTP_GET, httpLabGeistFont);
   server.on("/fonts/geist-mono-lab.woff2", HTTP_GET, httpLabGeistMonoFont);
@@ -5922,6 +5966,8 @@ static void webTask(void *arg) {
     server.on("/api/features/ap-drive-profile", HTTP_POST, httpFeatureApDriveProfile);
     server.on("/api/features/banned", HTTP_POST, httpFeatureBanned);
     server.on("/api/features/tlssc-restore", HTTP_POST, httpFeatureTlsscRestore);
+    server.on("/api/lighting/stats", HTTP_GET, httpLightingStats);
+    server.on("/api/lighting/update", HTTP_POST, httpLightingUpdate);
     server.on("/api/features/preheat", HTTP_POST, httpFeaturePreheat);
     server.on("/api/preheat/stats", HTTP_GET, httpPreheatStats);
     server.on("/api/preheat/set", HTTP_POST, httpPreheatSet);
@@ -5929,6 +5975,8 @@ static void webTask(void *arg) {
     server.on("/api/das/stats", HTTP_GET, httpDasTelemetryStats);
     server.on("/api/r79/stats", HTTP_GET, httpR79Stats);
     server.on("/api/r79/update", HTTP_POST, httpR79Update);
+    server.on("/api/r79/park-block/stats",HTTP_GET,httpParkTxBlockStats);
+    server.on("/api/r79/park-block/update",HTTP_POST,httpParkTxBlockUpdate);
     server.on("/api/r79/ap-control/stats", HTTP_GET, httpR79ApControlStats);
     server.on("/api/r79/ap-control/update", HTTP_POST, httpR79ApControlUpdate);
     server.on("/api/nag/h-profile/stats", HTTP_GET, httpNagHumanProfileStats);
@@ -5938,8 +5986,10 @@ static void webTask(void *arg) {
     server.on("/api/ulc/update", HTTP_POST, httpUlcUpdate);
     server.on("/api/lab/service-mode/stats", HTTP_GET, httpServiceModeStats);
     server.on("/api/lab/service-mode/send", HTTP_POST, httpServiceModeSend);
-    server.on("/api/lab/fsd/stats", HTTP_GET, httpFsdLabStats);
-    server.on("/api/lab/fsd/update", HTTP_POST, httpFsdLabUpdate);
+    server.on("/api/fsd/stats", HTTP_GET, httpFsdSettingsStats);
+    server.on("/api/fsd/update", HTTP_POST, httpFsdSettingsUpdate);
+    server.on("/api/max-offset/stats", HTTP_GET, httpMaxOffsetStats);
+    server.on("/api/max-offset/update", HTTP_POST, httpMaxOffsetUpdate);
     server.on("/api/lab/auto-lane-change/stats", HTTP_GET, httpAutoLaneChangeLabStats);
     server.on("/api/lab/auto-lane-change/update", HTTP_POST, httpAutoLaneChangeLabUpdate);
     server.on("/api/vision-control/stats", HTTP_GET, httpVisionControlStats);
@@ -5989,9 +6039,14 @@ static void webTask(void *arg) {
     server.on("/api/s3xy/log.csv", HTTP_GET, httpS3xyLogCsv);
   }
   server.begin();
+  // Release BLE only after the access point and all web routes are allocated.
+  s3xyRadioTrace("wifi-ready");
+  s3xyWifiSetReady();
 
   for (;;) {
     server.handleClient();
+    eapNrPersistFrame();
+    fsdSettingsDoorService();
     webBeat++;
     vTaskDelay(1);
   }

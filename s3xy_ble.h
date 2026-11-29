@@ -70,8 +70,8 @@ static char ulcSnoozeLastResult[64] = "never";
 
 static void handleS3xySingleAction();
 static void requestPedalMapToggleFromButton();
-static bool fsdLabSupported();
-static bool fsdLabToggleFromButton(bool visualisationOnly);
+static bool fsdSettingsSupported();
+static bool toggleFsdSettingsFromButton();
 
 enum S3xyMapState : uint8_t {
   S3XY_MAP_OFF = 0,
@@ -288,6 +288,30 @@ static volatile bool s3xyBluetoothEnabled = false;
 static S3xyCommandRequest s3xyCommand = {};
 static TaskHandle_t s3xyTaskHandle = nullptr;
 static volatile bool s3xyBleInitialized = false;
+// Targeted radio diagnostics stay available even with general diagnostics OFF.
+static constexpr const char *S3XY_RADIO_DIAGNOSTIC="T2-RADIO-DIAG2";
+struct S3xyRadioDiagnostic {const char *stage="boot";uint32_t internalFree=0,internalLargest=0,dmaFree=0,psramTotal=0,psramFree=0;};
+static S3xyRadioDiagnostic s3xyRadioDiagnostic;
+static S3xyRadioDiagnostic s3xyRadioSnapshot(){
+  portENTER_CRITICAL(&s3xyMux);const auto snapshot=s3xyRadioDiagnostic;portEXIT_CRITICAL(&s3xyMux);return snapshot;
+}
+static void s3xyRadioTrace(const char *stage){
+  S3xyRadioDiagnostic info;info.stage=stage;
+  info.internalFree=uint32_t(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+  info.internalLargest=uint32_t(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+  info.dmaFree=uint32_t(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA));
+  info.psramTotal=uint32_t(heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+  info.psramFree=uint32_t(heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  portENTER_CRITICAL(&s3xyMux);s3xyRadioDiagnostic=info;portEXIT_CRITICAL(&s3xyMux);
+  // Fixed-size output only at radio transitions; no heap allocation or CAN-path IO.
+  Serial.printf("@RADIO,%s,%s,internal=%lu,largest=%lu,dma=%lu,psram=%lu,psramFree=%lu,ms=%lu\n",
+      S3XY_RADIO_DIAGNOSTIC,stage,(unsigned long)info.internalFree,(unsigned long)info.internalLargest,
+      (unsigned long)info.dmaFree,(unsigned long)info.psramTotal,(unsigned long)info.psramFree,(unsigned long)millis());
+}
+// Wi-Fi allocates its RX/DMA buffers and web routes before BLE consumes heap.
+static bool s3xyWifiReady = false;
+static void s3xyWifiSetReady(){__atomic_store_n(&s3xyWifiReady,true,__ATOMIC_RELEASE);}
+static bool s3xyWifiIsReady(){return __atomic_load_n(&s3xyWifiReady,__ATOMIC_ACQUIRE);}
 static volatile bool s3xyRuntimeStopRequested = false;
 static volatile bool s3xyRuntimeStopping = false;
 static volatile uint32_t s3xyLastBleOperationMs = 0;
@@ -386,8 +410,8 @@ static const char *s3xyActionLabel(uint8_t action) {
 
 static bool s3xyActionSupportedForCurrentProfile(uint8_t action) {
   if (action == S3XY_ACTION_BATTERY_PREHEAT) return activeProfilePreheatSupported();
-  if (action == S3XY_ACTION_FSD_TOGGLE) return fsdLabSupported();
-  if (action == S3XY_ACTION_FSD_VISUALISATION) return fsdLabSupported();
+  if (action == S3XY_ACTION_FSD_TOGGLE) return fsdSettingsSupported();
+  if (action == S3XY_ACTION_FSD_VISUALISATION) return fsdSettingsSupported();
   if (action == S3XY_ACTION_ACCEL_MODE_TOGGLE) return activeProfilePedalMapSupported();
   if (action == S3XY_ACTION_PERFORMANCE_MODE) return activeProfilePedalMapSupported();
   if (action == S3XY_ACTION_AUTO_BLINKER_TOGGLE) return activeProfileAdvancedEapSupported();
@@ -1554,7 +1578,19 @@ static bool s3xyMapperInit() {
   if (!s3xyBluetoothMasterIsEnabled()) return false;
   // Keep compatibility with Arduino-ESP32 BLEDevice versions where init()
   // returns void. Master OFF is implemented as a boot-time no-init state.
+  s3xyRadioTrace("ble-init-begin");
   BLEDevice::init("T2CAN_S3XY_MULTI");
+  s3xyRadioTrace("ble-init-returned");
+  // init() was void in older cores; inspect the initialized state on both APIs.
+  // Never configure security/scan objects after a failed radio allocation.
+  if (!BLEDevice::getInitialized()) {
+    portENTER_CRITICAL(&s3xyMux);
+    strncpy(s3xyDiscoveryError,"BLE initialization failed",sizeof(s3xyDiscoveryError)-1);
+    s3xyDiscoveryError[sizeof(s3xyDiscoveryError)-1]='\0';
+    portEXIT_CRITICAL(&s3xyMux);
+    s3xyLogPush(S3XY_LOG_ERROR,"BLE initialization failed; security setup skipped");
+    return false;
+  }
 #if S3XY_DIAGNOSTICS_ENABLED
   // Compile-time stack name keeps this diagnostic compatible with Arduino-ESP32
   // releases that predate BLEDevice::getBLEStackString().
@@ -1571,6 +1607,7 @@ static bool s3xyMapperInit() {
   portEXIT_CRITICAL(&s3xyMux);
 #endif
 
+  s3xyRadioTrace("ble-security-begin");
   BLESecurity::setCapability(ESP_IO_CAP_NONE);
   BLESecurity::setAuthenticationMode(true, false, true);  // bond + LE Secure Connections, Just Works
   BLESecurity::setKeySize(16);
@@ -1582,6 +1619,7 @@ static bool s3xyMapperInit() {
   BLESecurity::setForceAuthentication(true);
   BLESecurity::resetSecurity();
 
+  s3xyRadioTrace("ble-scan-begin");
   BLEScan *scan = BLEDevice::getScan();
   if (!scan) {
     s3xyLogPush(S3XY_LOG_ERROR, "BLE scan object unavailable");
@@ -1614,6 +1652,7 @@ static bool s3xyMapperInit() {
     s3xyLogPush(S3XY_LOG_SECURITY,
                 "boot bond store empty with saved registry; automatic re-pair recovery armed");
   }
+  s3xyRadioTrace("ble-ready");
   return true;
 }
 
@@ -3036,6 +3075,12 @@ static void s3xyMapperTask(void *arg) {
       vTaskDelete(nullptr);
       return;
     }
+    // Keep saved Bluetooth ON, but serialize its first allocation behind Wi-Fi.
+    // Check before consuming commands; OFF/shutdown remains serviceable here.
+    if (s3xyBluetoothMasterIsEnabled() && !s3xyBleInitialized && !s3xyWifiIsReady()) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
     S3xyCommandRequest cmd = {};
     const bool haveCmd = s3xyTakeCommand(cmd);
     const bool masterEnabled = s3xyBluetoothMasterIsEnabled();
@@ -3141,9 +3186,9 @@ static void s3xyMapperTask(void *arg) {
     if (runTlsscToggle) toggleTlsscEnabledFromButton();
     if (runPreheatToggle) togglePreheatEnabledFromButton();
     if (runAutoBlinkerToggle) toggleAutoBlinkerEnabledFromButton();
-    if (runFsdVisual && !fsdLabToggleFromButton(true))
+    if (runFsdVisual && !toggleFsdSettingsFromButton())
       s3xyLogPush(S3XY_LOG_INFO, "FSD Visualisation unavailable (LAB / topology / save)");
-    if (runFsd && !fsdLabToggleFromButton(false))
+    if (runFsd && !toggleFsdSettingsFromButton())
       s3xyLogPush(S3XY_LOG_INFO, "FSD action unavailable (LAB / topology)");
     if (runLeftBlinker && !requestTurnSignalPulseFromButton(1)) s3xyLogPush(S3XY_LOG_INFO, "Left Blinker unavailable");
     if (runRightBlinker && !requestTurnSignalPulseFromButton(2)) s3xyLogPush(S3XY_LOG_INFO, "Right Blinker unavailable");
@@ -3263,6 +3308,8 @@ static String s3xyStatsToJson() {
   JsonWriterArduino jw(j);
   jw.boolean("bluetoothEnabled", bluetoothEnabled);
   jw.boolean("bleInitialized", bleInitialized);
+  const auto radio=s3xyRadioSnapshot();jw.string("radioDiagnostic",S3XY_RADIO_DIAGNOSTIC);jw.string("radioStage",radio.stage);
+  jw.u32("radioInternalFree",radio.internalFree);jw.u32("radioInternalLargest",radio.internalLargest);jw.u32("radioDmaFree",radio.dmaFree);jw.u32("radioPsramTotal",radio.psramTotal);jw.u32("radioPsramFree",radio.psramFree);
   jw.boolean("autoEnabled", autoEnabled);
   jw.boolean("diagnosticsEnabled", S3XY_DIAGNOSTICS_ENABLED != 0);
   jw.u32("maxDevices", S3XY_MAX_DEVICES);

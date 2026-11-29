@@ -1,6 +1,13 @@
-# T2CAN Universal v3.30.3
-- Restore TLSSC for Model YL
-- Added Chinese Language variant
+# T2CAN Universal v3.30.4
+- Fix TSL9 mode scroll always up.
+- Correct TW text length.
+- Enable TLSSC in autosteer
+- Restore TLSSC for Model YL (test)
+- Added multi Language CH/TW
+- Added lighting settings
+- Fix wireless crash with s3xy button
+
+
 # T2CAN Universal v3.30.2
 - Added Model S/X MCU2 HW3 profile, tested on model S 2017 HW3 and on model S 2017 HW2.5, (for HW2.5 use TSL9 mode for nag)
 - Fix R79 injection delay after AP disengage 

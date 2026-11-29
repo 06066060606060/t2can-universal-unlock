@@ -34,14 +34,15 @@ static inline size_t canUsbFormatFrame(char *out, size_t capacity, const CanUsbF
 }
 
 template <size_t Capacity> struct CanUsbQueue {
-  CanUsbFrame frames[Capacity] = {};
+  CanUsbFrame *frames = nullptr;
   size_t head = 0, count = 0;
   uint32_t session = 0;
   uint64_t seen = 0, queued = 0, dropped = 0;
   bool active = false;
-  void start() {
+  void start(CanUsbFrame *storage) {
+    frames = storage;
     if (++session == 0) ++session;
-    head = count = 0; seen = queued = dropped = 0; active = true;
+    head = count = 0; seen = queued = dropped = 0; active = storage != nullptr;
   }
   bool observe(CanUsbFrame frame) {
     if (!active) return false;

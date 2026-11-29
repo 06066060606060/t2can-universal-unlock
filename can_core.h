@@ -343,6 +343,7 @@ static void canATraceReset() {
 
 static volatile bool canTxAdministrativeHold = false;
 static bool canTxAdministrativeRequested = false;
+#include "park_tx_block.h"
 // Sticky until reboot: configuration handlers cannot release maintenance hold.
 static bool canMaintenanceRequested = false;
 static bool canMaintenanceSupervisorParked = false;
@@ -389,7 +390,7 @@ static esp_err_t canTxTwaiTransmitWithMaskTagged(
   esp_err_t err = ESP_ERR_INVALID_STATE;
   if (!canTxAdministrativeHold && twaiReady &&
       canTxBarrierAllowsMaskedPure(canTxBarrierState, expectedEpoch, requiredFreshMask))
-    err = twai_transmit(msg, 0);
+    err = parkTxTwaiTransmit(msg, 0);
   xSemaphoreGive(canTxBarrierMutex);
   canBTraceRecordTx(msg, err, traceSource);
   return err;
@@ -436,7 +437,7 @@ static esp_err_t canTxTwaiTransmitWithMaskTaggedGuarded(
       canTxCancellationGenerationSnapshot(generation) == expectedGeneration &&
       canTxBarrierAllowsMaskedPure(
           canTxBarrierState, expectedEpoch, requiredFreshMask))
-    err = twai_transmit(msg, 0);
+    err = parkTxTwaiTransmit(msg, 0);
   xSemaphoreGive(canTxBarrierMutex);
   canBTraceRecordTx(msg, err, traceSource);
   return err;
@@ -472,7 +473,7 @@ static esp_err_t canTxTwaiTransmitValidated(
   if (!canTxAdministrativeHold && twaiReady &&
       canTxBarrierAllowsMaskedPure(canTxBarrierState, expectedEpoch, requiredFreshMask) &&
       validate(msg, context))
-    err = twai_transmit(msg, 0);
+    err = parkTxTwaiTransmit(msg, 0);
   xSemaphoreGive(canTxBarrierMutex);
   canBTraceRecordTx(msg, err, CAN_TX_TRACE_SOURCE_DEFAULT);
   return err;
@@ -494,7 +495,7 @@ static bool canTxMcpSendValidated(struct can_frame *msg, uint32_t expectedEpoch,
       canTxBarrierAllowsMaskedPure(canTxBarrierState, expectedEpoch, CAN_TX_FRESH_BOTH) &&
       validate(msg, context)) {
     admitted = true;
-    errOut = Can_A.sendMessage(msg);
+    errOut = parkTxMcpSend(msg);
     reason = errOut == MCP2515::ERROR_OK ? MCP_TX_OK : MCP_TX_SEND_ERROR;
   }
   xSemaphoreGive(canTxBarrierMutex);
@@ -528,7 +529,7 @@ static bool canTxMcpSendTagged(const struct can_frame *msg,
   MCP2515::ERROR traceResult = MCP2515::ERROR_FAIL;
 
   if (allowed) {
-    errOut = Can_A.sendMessage(msg);
+    errOut = parkTxMcpSend(msg);
     traceResult = errOut;
     reason = mcpTxResultReasonPure(
         true, true, true, canTxBarrierState.epoch, canTxBarrierState.freshMask,
@@ -576,7 +577,7 @@ static bool canTxMcpSendTaggedGuarded(
   const bool allowed = generationValid && reason == MCP_TX_OK;
   MCP2515::ERROR traceResult = MCP2515::ERROR_FAIL;
   if (allowed) {
-    errOut = Can_A.sendMessage(msg);
+    errOut = parkTxMcpSend(msg);
     traceResult = errOut;
     reason = mcpTxResultReasonPure(
         true, true, true, canTxBarrierState.epoch,

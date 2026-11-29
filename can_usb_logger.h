@@ -1,9 +1,12 @@
 #pragma once
 #include "can_usb_logger_pure.h"
 #include <esp_timer.h>
+#include <esp_heap_caps.h>
+#include <new>
 
 // Producers do no USB IO or allocation. All queue access is serialized below.
-static CanUsbQueue<512> canUsbQueue;
+static constexpr size_t CAN_USB_QUEUE_CAPACITY = 512;
+static CanUsbQueue<CAN_USB_QUEUE_CAPACITY> canUsbQueue;
 static portMUX_TYPE canUsbMux = portMUX_INITIALIZER_UNLOCKED;
 static bool canUsbCapturing = false;
 static bool canUsbPassiveMode = false;
@@ -53,6 +56,17 @@ static void canUsbObserve(uint8_t bus, uint32_t id, uint8_t flags,
   frame.timestampUs = (uint64_t)esp_timer_get_time();
   canUsbQueue.observe(frame);
   portEXIT_CRITICAL(&canUsbMux);
+}
+
+// The USB task owns allocation and release. RX tasks share the queue under canUsbMux.
+static CanUsbFrame *canUsbAllocateCaptureStorage() {
+  void *memory = heap_caps_malloc(CAN_USB_QUEUE_CAPACITY * sizeof(CanUsbFrame),
+                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return memory ? new (memory) CanUsbFrame[CAN_USB_QUEUE_CAPACITY] : nullptr;
+}
+
+static void canUsbFreeStorage(CanUsbFrame *frames) {
+  heap_caps_free(frames);
 }
 
 static bool canUsbRequestMode(bool passive);

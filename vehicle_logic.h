@@ -172,7 +172,7 @@ static bool autopilotControlAdmissionOpen() {
 }
 // Caller holds canTxBarrierMutex. Never re-enter the barrier through a send wrapper.
 static esp_err_t autopilotControlTransmitLocked(const twai_message_t *msg, uint16_t waitMs) {
-  if (!activeProfileIsModelS2017()) return twai_transmit(msg, pdMS_TO_TICKS(waitMs));
+  if (!activeProfileIsModelS2017()) return parkTxTwaiTransmit(msg, pdMS_TO_TICKS(waitMs));
   if (!msg || msg->identifier != 0x3EEu || msg->data_length_code != 8u || msg->extd || msg->rtr ||
       canTxAdministrativeHold || !mcpReady ||
       !canTxBarrierAllowsMaskedPure(canTxBarrierState, canTxBarrierState.epoch, CAN_TX_FRESH_PARTY))
@@ -181,7 +181,7 @@ static esp_err_t autopilotControlTransmitLocked(const twai_message_t *msg, uint1
   out.can_id = 0x3EEu;
   out.can_dlc = 8u;
   memcpy(out.data, msg->data, 8u);
-  const MCP2515::ERROR result = Can_A.sendMessage(&out);
+  const MCP2515::ERROR result = parkTxMcpSend(&out);
   const bool ok = result == MCP2515::ERROR_OK;
   canATraceRecordTx(&out, ok ? MCP_TX_OK : MCP_TX_SEND_ERROR, result, CAN_TX_TRACE_SOURCE_DEFAULT);
   if (ok) { ++mcpTxOk; mcpTxFailConsecutive = 0; }
@@ -1186,141 +1186,8 @@ static bool countryOverrideApplySelection(uint8_t country, uint8_t map) {
   return saved;
 }
 
-// LAB FSD echoes use physical Chassis CAN B; visualisation is persisted.
-static portMUX_TYPE fsdLabMux = portMUX_INITIALIZER_UNLOCKED;
-struct FsdLabSignal {
-  bool enabled = false;
-  uint8_t value = 0;
-  bool stockValid = false;
-  uint8_t stock = 0;
-  uint32_t stockMs = 0;
-  uint32_t rx = 0;
-  uint32_t txOk = 0;
-  uint32_t txFail = 0;
-};
-static FsdLabSignal fsdLabSignals[2];
-static bool fsdLabPauseOnAp = false;
-// Called under the TX barrier, before publishing the new visualisation state.
-static bool fsdLabPersistVisualisation(bool enabled, uint8_t value) {
-  Preferences p;
-  if (!p.begin("features", false)) return false;
-  const uint8_t packed = (enabled ? 1u : 0u) | ((value & 1u) << 1);
-  const bool saved = p.putUChar("fsdVisual", packed) == sizeof(uint8_t);
-  p.end();
-  return saved;
-}
-static bool fsdLabApBlocked() {
-  portENTER_CRITICAL(&fsdLabMux);
-  const bool pause = fsdLabPauseOnAp;
-  portEXIT_CRITICAL(&fsdLabMux);
-  portENTER_CRITICAL(&stateMux);
-  const bool active = dasAutopilotStateValid && gateAPActive;
-  portEXIT_CRITICAL(&stateMux);
-  return pause && active;
-}
-static bool fsdLabSupported() {
-  return !activeProfileIsModelS2017() && activeCanBIsChassis();
-}
-static bool fsdLabSetPauseOnAp(bool enabled) {
-  if (!canTxBarrierMutex ||
-      xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) != pdTRUE) return false;
-  const bool allowed = !enabled || (fsdLabSupported() && labMenuEnabled);
-  if (allowed) {
-    portENTER_CRITICAL(&fsdLabMux);
-    fsdLabPauseOnAp = enabled;
-    portEXIT_CRITICAL(&fsdLabMux);
-  }
-  xSemaphoreGive(canTxBarrierMutex);
-  return allowed;
-}
-static int fsdLabFrameIndex(const twai_message_t &frame) {
-  if (frame.extd || frame.rtr || frame.identifier != 0x3FDu ||
-      frame.data_length_code != 8u) return -1;
-  const uint8_t mux = readMuxID(frame.data);
-  return mux == 0u ? 0 : mux == 2u ? 1 : -1;
-}
-static bool fsdLabObserveStock(const twai_message_t &frame) {
-  const int index = fsdLabFrameIndex(frame);
-  if (index < 0 || !fsdLabSupported()) return false;
-  const uint32_t now = (uint32_t)millis();
-  portENTER_CRITICAL(&fsdLabMux);
-  FsdLabSignal &signal = fsdLabSignals[index];
-  signal.stock = index == 0 ? ((frame.data[5] >> 6) & 1u)
-                            : ((frame.data[7] >> 4) & 7u);
-  signal.stockValid = true;
-  signal.stockMs = now;
-  signal.rx++;
-  const bool enabled = signal.enabled;
-  portEXIT_CRITICAL(&fsdLabMux);
-  return labMenuEnabled && enabled && !fsdLabApBlocked();
-}
-// Called only under the TX barrier: disabling a toggle cancels future echoes.
-static bool fsdLabComposeLocked(twai_message_t &frame) {
-  const int index = fsdLabFrameIndex(frame);
-  if (index < 0 || !fsdLabSupported() || !labMenuEnabled) return false;
-  portENTER_CRITICAL(&fsdLabMux);
-  const bool enabled = fsdLabSignals[index].enabled;
-  const uint8_t value = fsdLabSignals[index].value;
-  portEXIT_CRITICAL(&fsdLabMux);
-  if (!enabled || fsdLabApBlocked()) return false;
-  if (index == 0) frame.data[5] = (frame.data[5] & 0xBFu) | ((value & 1u) << 6);
-  else frame.data[7] = (frame.data[7] & 0x8Fu) | ((value & 7u) << 4);
-  return true;
-}
-static void fsdLabRecordTx(uint8_t index, esp_err_t err) {
-  portENTER_CRITICAL(&fsdLabMux);
-  if (err == ESP_OK) fsdLabSignals[index].txOk++;
-  else fsdLabSignals[index].txFail++;
-  portEXIT_CRITICAL(&fsdLabMux);
-}
-static bool fsdLabApply(uint8_t index, bool enabled, uint8_t value) {
-  if (index > 1u || value > (index == 0u ? 1u : 2u) || !canTxBarrierMutex) return false;
-  if (xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) != pdTRUE) return false;
-  bool allowed = !enabled || (fsdLabSupported() && labMenuEnabled);
-  if (allowed && index == 0u) allowed = fsdLabPersistVisualisation(enabled, value);
-  if (allowed) {
-    portENTER_CRITICAL(&fsdLabMux);
-    fsdLabSignals[index].enabled = enabled;
-    fsdLabSignals[index].value = value;
-    portEXIT_CRITICAL(&fsdLabMux);
-  }
-  xSemaphoreGive(canTxBarrierMutex);
-  return allowed;
-}
-// Legacy FSD Toggle retains its two-signal behavior; visualisation only toggles MUX0.
-static bool fsdLabToggleFromButton(bool visualisationOnly = false) {
-  if (!canTxBarrierMutex ||
-      xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) != pdTRUE) return false;
-  portENTER_CRITICAL(&fsdLabMux);
-  const bool enabled = !(fsdLabSignals[0].enabled ||
-      (!visualisationOnly && fsdLabSignals[1].enabled));
-  portEXIT_CRITICAL(&fsdLabMux);
-  const bool allowed = (!enabled || (fsdLabSupported() && labMenuEnabled)) &&
-      fsdLabPersistVisualisation(enabled, 1u);
-  if (allowed) {
-    portENTER_CRITICAL(&fsdLabMux);
-    fsdLabSignals[0].enabled = enabled;
-    fsdLabSignals[0].value = 1u;
-    if (!visualisationOnly) {
-      fsdLabSignals[1].enabled = enabled;
-      if (enabled) fsdLabSignals[1].value = 1u; // Normal
-    }
-    portEXIT_CRITICAL(&fsdLabMux);
-  }
-  xSemaphoreGive(canTxBarrierMutex);
-  return allowed;
-}
-static bool fsdLabValidateEcho(twai_message_t *frame, void *) {
-  return twaiNonSummonAdmissionOpen() && fsdLabComposeLocked(*frame);
-}
-static void fsdLabEchoMux2(const twai_message_t &stock, uint32_t epoch) {
-  if (fsdLabFrameIndex(stock) != 1 || !fsdLabObserveStock(stock)) return;
-  twai_message_t out = stock;
-  out.flags = 0;
-  const esp_err_t err = canTxTwaiTransmitValidated(&out, epoch,
-      CAN_TX_FRESH_VH, fsdLabValidateEcho, nullptr);
-  fsdLabRecordTx(1u, err);
-}
+#include "dcas_settings.h"
+#include "fsd_settings.h"
 
 // Every path that can change R79 authorization takes the TX barrier before
 // stateMux. Taking it even while the country overlay is STOCK closes the race
@@ -1511,6 +1378,7 @@ static bool r79ModelSStateAuthorizedLocked(uint32_t now) {
 }
 
 static R79ApGateDecisionPure r79ApGateDecisionLocked(uint32_t now) {
+  if(parkTxIsBlocked())return {false,R79_AP_GATE_BLOCKED_PURE,0u};
   return r79ApGateDecisionPure(
       r79ApGateConfig, r79ApGateSession, now, r79ApDasFreshLocked(now),
       dasStateApActivePure(dasAutopilotStateValid, dasAutopilotState4));
@@ -1589,6 +1457,7 @@ static void refreshSummonDerivedStateLocked(
   if (summonGearLatchApplyDecisionPure(summonConfirmedGearLatch, gear))
     summonConfirmedGearTransitions++;
 
+  parkTxObserve(summonConfirmedGearLatch.state==SUMMON_CONFIRMED_GEAR_PARK,gateSummoning);
   updateR79ManualSuppressionLocked(now, txBarrierAlreadyHeld);
 }
 
@@ -2669,6 +2538,7 @@ static Tsl9InputInputsPure tsl9InputInputsSnapshot(uint32_t now,
     in.txAllowed = !canTxAdministrativeHold && (mcpReady || twaiReady);
   }
   in.warningEdgeOnly = torqueSelected;
+  in.completeSequenceOnWarningClear = tsl9Selected;
   return in;
 }
 
@@ -2796,7 +2666,6 @@ static void tsl9InputServiceRoute(bool onBodyCanA, const Frame &cached,
     bool fixedPair = false) {
   const uint32_t now = (uint32_t)millis();
   Tsl9InputInputsPure in = tsl9InputInputsSnapshot(now, onBodyCanA);
-  in.completePairOnWarningClear = fixedPair;
   Tsl9InputCommandPure command = {};
   Frame stock = {};
   bool haveTemplate = false;
@@ -2896,6 +2765,7 @@ static void handle102LaneChangeCancel(const uint8_t *data, uint8_t dlc) {
   (void)handleAutoBlinkerCancelToggle(
       AUTO_BLINKER_CANCEL_SOURCE_DOOR,
       enabled && pressed && !previous);
+  if(pressed&&!previous)fsdSettingsDoorRequest();
 }
 
 
@@ -4102,36 +3972,9 @@ static bool injectUlcSnooze3fdMux1(const twai_message_t &src) {
 
 // ── TLSSC Restore : 0x331, CAN A on Model YL / S/X, CAN B on Standard 3/Y ──
 // Preserve byte0 bits7..6 and force its low six bits to 0x1B.
+#include "tlssc_restore.h"
 static void doInjectTlsscRestore(const twai_message_t &src) {
-    if (!activeProfileTlsscRestoreSupported()) return;
-    if (!tlsscRestoreEnabled) return;
-    if (src.extd || src.rtr || src.data_length_code < 1) return;
-
-    const uint8_t patched0 = (uint8_t)((src.data[0] & 0xC0U) | 0x1BU);
-    if (patched0 == src.data[0]) return;
-    if (activeProfileUsesYlTopology()) {
-      if (!mcpReady) return;
-      struct can_frame out = {};
-      out.can_id = 0x331u;
-      out.can_dlc = src.data_length_code;
-      memcpy(out.data, src.data, src.data_length_code);
-      out.data[0] = patched0;
-      const uint32_t txEpoch = canTxEpochSnapshot();
-      MCP2515::ERROR mcpErr = MCP2515::ERROR_FAIL;
-      const bool attempted = canTxMcpSend(&out, txEpoch, mcpErr, nullptr);
-      if (attempted) {
-        if (mcpErr == MCP2515::ERROR_OK) { mcpTxOk++; mcpTxFailConsecutive = 0; }
-        else { mcpTxFail++; if (mcpTxFailConsecutive < 255u) mcpTxFailConsecutive++; }
-      }
-      return;
-    }
-    if (!twaiNonSummonAdmissionOpen()) return;
-
-    twai_message_t out = src;
-    out.flags = 0;
-    out.data[0] = patched0;
-    const uint32_t txEpoch = canTxEpochSnapshot();
-    (void)canTxTwaiTransmit(&out, txEpoch);
+    tlsscRestoreObserve(src,canTxEpochSnapshot(),(uint32_t)millis());
 }
 
 // ── TLSSC green-light experiment : 0x25D APP_trafficControl / Party CAN ──
@@ -4785,7 +4628,7 @@ static void visionControlObserveBody(const struct can_frame &src, uint32_t txEpo
       visionControlBusSupported(VISION_CONTROL_BODY_PURE)) {
     const bool visionChanged = visionControlApplyFinal(out.data, VISION_CONTROL_BODY_PURE);
     if (!visionChanged) { xSemaphoreGive(canTxBarrierMutex); return; }
-    const MCP2515::ERROR result = Can_A.sendMessage(&out);
+    const MCP2515::ERROR result = parkTxMcpSend(&out);
     const bool ok = result == MCP2515::ERROR_OK;
     visionControlRecordTx(visionChanged, VISION_CONTROL_BODY_PURE, ok);
     canATraceRecordTx(&out, ok ? MCP_TX_OK : MCP_TX_SEND_ERROR, result, CAN_TX_TRACE_SOURCE_DEFAULT);
@@ -5035,30 +4878,12 @@ static bool requestTurnSignalPulseFromButton(uint8_t dir, bool apLaneChange) {
 }
 
 // Keep ordinary TLSSC transport admission under the enqueue barrier.
-static esp_err_t tlsscTransmitGuarded(const twai_message_t *out,
-    uint32_t epoch, bool tlsscTx, bool &fsdApplied) {
-  fsdApplied = false;
-  if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return ESP_ERR_INVALID_STATE;
-  esp_err_t err = ESP_ERR_INVALID_STATE;
-  twai_message_t composed = *out;
-  const bool fsdTx = fsdLabComposeLocked(composed);
-  fsdApplied = fsdTx;
-  const uint8_t freshMask = activeProfileIsModelS2017() ? CAN_TX_FRESH_PARTY
-      : tlsscTx ? CAN_TX_FRESH_BOTH : CAN_TX_FRESH_VH;
-  if ((tlsscTx || fsdTx) && !canTxAdministrativeHold && autopilotControlTransportReady() &&
-      canTxBarrierAllowsMaskedPure(canTxBarrierState, epoch, freshMask) &&
-      autopilotControlAdmissionOpen()) {
-    err = autopilotControlTransmitLocked(&composed, 0);
-    if (!activeProfileIsModelS2017()) canBTraceRecordTx(&composed, err);
-  }
-  xSemaphoreGive(canTxBarrierMutex);
-  return err;
-}
+
 
 static void injectTLSSC(const twai_message_t &src) {
     const uint32_t now = (uint32_t)millis();
     const uint32_t txEpoch = canTxEpochSnapshot();
-    const bool fsdTx = fsdLabObserveStock(src);
+    const bool fsdTx = fsdSettingsWantsEcho(src);
     bool en, ap, noa, blockNoa, injected, clearPending;
     portENTER_CRITICAL(&stateMux);
     en = tlsscEnabled;
@@ -5108,17 +4933,15 @@ static void injectTLSSC(const twai_message_t &src) {
       }
     }
 
-    if (!tlsscTx && !fsdTx) return;
+    // DCAS may independently request this same MUX0 clone.
 
     // TLSSC is lower priority than Summon and must never block CAN B RX.
     if (!autopilotControlAdmissionOpen()) {
       if (tlsscTx) sumTxFail++;
-      if (fsdTx) fsdLabRecordTx(0u, ESP_ERR_TIMEOUT);
+      if (fsdTx) fsdSettingsRecord(ESP_ERR_TIMEOUT);
       return;
     }
-    bool fsdApplied = false;
-    const esp_err_t err = tlsscTransmitGuarded(&out, txEpoch, tlsscTx, fsdApplied);
-    if (fsdTx || fsdApplied) fsdLabRecordTx(0u, fsdApplied ? err : ESP_ERR_INVALID_STATE);
+    const esp_err_t err = fsdSettingsTransmit(src,out,tlsscTx,txEpoch,now);
     if (!tlsscTx) return;
     portENTER_CRITICAL(&stateMux);
     if (tlsscClearTx) {
@@ -5260,7 +5083,6 @@ static void featureCfgLoad() {
     uint8_t bytes[14] = {}; bool found = false;
     if (!featuresOpened || !nvsCheckedReadBlob("features", "cfg3282", bytes, sizeof(bytes), found) ||
         (found && bytes[0] != 1u)) { featureCfgReadOk = false; return; }
-    const uint8_t storedFsdVisual = prefs.getUChar("fsdVisual", 0u);
     const bool hasDriverMonitoringControl =
         featuresOpened && prefs.isKey("dmsDisable");
     const bool persistedDriverMonitoringControl =
@@ -5289,10 +5111,7 @@ static void featureCfgLoad() {
     prefs.end();
     if (!featureCfgReadOk) return;
     bannedCar = storedBanned;
-    portENTER_CRITICAL(&fsdLabMux);
-    fsdLabSignals[0].enabled = storedFsdVisual <= 3u && (storedFsdVisual & 1u);
-    fsdLabSignals[0].value = storedFsdVisual <= 3u ? ((storedFsdVisual >> 1) & 1u) : 1u;
-    portEXIT_CRITICAL(&fsdLabMux);
+
     doorOpenCancelEnabled = storedDoor; tlsscRestoreEnabled = storedRestore;
     portENTER_CRITICAL(&blinkAMux);
     blinkerTxMode = blinkerTxStoredModePure(

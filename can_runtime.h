@@ -181,9 +181,9 @@ static void invalidateCanTxStateInternal(uint8_t invalidatedBusMask) {
   }
 
   if ((invalidatedBusMask & SUMMON_BUS_B) != 0) {
-    portENTER_CRITICAL(&fsdLabMux);
-    fsdLabSignals[0].stockValid = fsdLabSignals[1].stockValid = false;
-    portEXIT_CRITICAL(&fsdLabMux);
+    portENTER_CRITICAL(&fsdSettingsMux);
+    fsdSettingsSeen[0]=fsdSettingsSeen[1]=false;fsdDriverProfileSeen=false;
+    portEXIT_CRITICAL(&fsdSettingsMux);
   }
   if (barrierLocked) xSemaphoreGive(canTxBarrierMutex);
 }
@@ -383,6 +383,7 @@ static void canTaskMcp(void* arg) {
   T2CAN_SERIAL_PRINTLN("[CAN A] MCP2515 task started");
   canTaskDiagnosticsResetPure(canTaskMcpDiagnostics);
   for (;;) {
+    parkTxService();
     const uint32_t loopStartMs = (uint32_t)millis();
     canTaskMcpHeartbeatMs = loopStartMs;
     canTaskDiagnosticsHeartbeatPure(canTaskMcpDiagnostics, loopStartMs,
@@ -439,22 +440,27 @@ static void canTaskMcp(void* arg) {
       // 11-bit DATA frames. Aggregate telemetry still counts rejected frames.
       if ((rxf.can_id & 0xC0000000UL) != 0) continue;
       const uint16_t partyId = (uint16_t)(rxf.can_id & 0x7FF);
+      if(rxf.can_id<=0x7ffu)fsdSettingsObserve(1u,partyId,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
+      if(rxf.can_id<=0x7ffu)lightingObservePhysical(0u,partyId,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
       if (!activeProfileIsModelS2017()) continuousApObserveStock(0, partyId, rxf.data, rxf.can_dlc, countryRxEpoch, prefetchedRxMs[bi]);
       if (activeProfileIsModelS2017() && partyId == 0x045u && rxf.can_dlc == 8u)
         tsl9ModelSObserveRightStock(0u, rxf.data, rxf.can_dlc);
       canTxMarkFresh(CAN_TX_FRESH_PARTY); // physical CAN A fresh in this recovery epoch
+      dcasObserve(1u,rxf.can_id,rxf.can_dlc,(rxf.can_id&0x80000000u)!=0,(rxf.can_id&0x40000000u)!=0,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
       bootCaptureObservePartyFrame(partyId, rxf.can_dlc, rxf.data);
       researchCaptureObserveParty(partyId, rxf.can_dlc, rxf.data);
       driverMonitorCaptureObserve(DRIVER_MONITOR_BUS_A, partyId, rxf.can_dlc, rxf.data);
       if (partyId == (activeProfileIsModelS2017() ? 0x218u : UI_CHASSIS_CONTROL_ID) && rxf.can_dlc >= 8)
         uiAutoLaneChangeObserveAndInjectCanA(rxf);
-      if (activeProfileUsesYlTopology() && partyId == 0x331u && rxf.can_dlc == 8u) {
+      if (activeProfileUsesYlTopology() && rxf.can_id == 0x331u && (rxf.can_dlc == 6u || rxf.can_dlc == 8u)) {
         twai_message_t stock = {}; // Payload container; Restore TX uses CAN A.
         stock.identifier = 0x331u;
-        stock.data_length_code = 8u;
-        memcpy(stock.data, rxf.data, 8u);
-        doInjectTlsscRestore(stock);
+        stock.data_length_code = rxf.can_dlc;
+        memcpy(stock.data, rxf.data, rxf.can_dlc);
+        tlsscRestoreObserve(stock,countryRxEpoch,prefetchedRxMs[bi]);
+        eapNrObserve331(1u,stock.identifier,stock.data_length_code,stock.data,countryRxEpoch,prefetchedRxMs[bi]);
       }
+      
       if (partyId == 0x7FF && rxf.can_dlc == 8)
         countryOverrideObserve7ffCanA(rxf, countryRxEpoch);
       if (partyId == 0x238 && rxf.can_dlc == 8)
@@ -597,6 +603,7 @@ static void canTaskTwai(void* arg) {
 
   canTaskDiagnosticsResetPure(canTaskTwaiDiagnostics);
   for (;;) {
+    parkTxService();
     const uint32_t loopStartMs = (uint32_t)millis();
     canTaskTwaiHeartbeatMs = loopStartMs;
     canTaskDiagnosticsHeartbeatPure(canTaskTwaiDiagnostics, loopStartMs,
@@ -645,6 +652,7 @@ static void canTaskTwai(void* arg) {
         mux1StockClaimed = r79ProcessStockFrame(f, timingMux, r79FrameNowMs);
       }
       // Keep the supervisor heartbeat alive even under sustained CAN B traffic.
+      if(!f.extd&&!f.rtr&&f.data_length_code<=8u)fsdSettingsObserve(2u,f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       const uint32_t frameNow = (uint32_t)millis();
       canTaskTwaiHeartbeatMs = frameNow;
       canTaskDiagnosticsPulsePure(canTaskTwaiDiagnostics, frameNow);
@@ -656,10 +664,12 @@ static void canTaskTwai(void* arg) {
       }
       lastCanBFrameMs = frameNow;
       canRxObserve(CAN_RX_BUS_VH, frameNow);
+      if (!canUsbPassive() && !f.extd && !f.rtr) lightingObservePhysical(1u,f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if (!f.extd && !f.rtr) preheatRuntimeIngestCanB(f);
       // Only standard 11-bit DATA frames may reach Tesla decoders or TX paths.
       if (!canUsbPassive() && !f.extd && !f.rtr) {
         canTxMarkFresh(CAN_TX_FRESH_VH);
+      dcasObserve(2u,f.identifier,f.data_length_code,f.extd,f.rtr,f.data,countryRxEpoch,stockRxMs);
         bootCaptureObserveVhFrame(f.identifier, f.data_length_code);
         researchCaptureObserveVh((uint16_t)f.identifier, f.data_length_code, f.data);
         driverMonitorCaptureObserve(DRIVER_MONITOR_BUS_B, (uint16_t)f.identifier, f.data_length_code, f.data);
@@ -710,7 +720,10 @@ static void canTaskTwai(void* arg) {
           }
           break;
         case 0x331:
-          if (activeCanBIsChassis()) doInjectTlsscRestore(f);
+          if (activeCanBIsChassis() && !f.extd && !f.rtr) {
+            tlsscRestoreObserve(f,countryRxEpoch,stockRxMs);
+            eapNrObserve331(2u,f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
+          }
           break;
         // Model YL/public-DBC reference: UI_driverAssistMapData road context.
         case 0x238:
@@ -742,7 +755,7 @@ static void canTaskTwai(void* arg) {
               const bool ulcCloneClaimed = injectUlcSnooze3fdMux1(f);
               visionControlObserveStock(f, countryRxEpoch, mux1StockClaimed || ulcCloneClaimed, stockRxMs);
             } else if (mux == 0) injectTLSSC(f);
-            else if (mux == 2) fsdLabEchoMux2(f, countryRxEpoch);
+
           }
           break;
 
@@ -772,6 +785,7 @@ static void canTaskTwai(void* arg) {
     // TX queue. TSL9 input assistance is intentionally lower priority.
     continuousApService(ContApRoute::ChassisB);
     tsl9InputServiceCanB();
+    eapNrTick();
     const uint32_t captureNow = (uint32_t)millis();
     researchCaptureTick(captureNow);
     driverMonitorCaptureTick(captureNow);

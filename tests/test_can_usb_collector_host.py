@@ -20,7 +20,8 @@ int main() {
   std::puts("@HELLO,1,v3.29.1");
   std::puts("@START,1,PASSIVE");
   std::puts("@CTRL,1,1,0,0,0,1");
-  CanUsbQueue<4> queue; queue.start();
+  CanUsbFrame storage[4];
+  CanUsbQueue<4> queue; queue.start(storage);
   CanUsbFrame frame = {};
   frame.timestampUs = 4294967300ULL; frame.id = 0x399; frame.dlc = 2;
   frame.data[0] = 0xAB; frame.data[1] = 0xCD;

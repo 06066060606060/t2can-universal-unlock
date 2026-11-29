@@ -12,6 +12,17 @@ static size_t canUsbFormatControllers(char *line, size_t capacity, uint32_t sess
       (unsigned long)(valid ? status.rx_overrun_count : 0), valid ? 1U : 0U);
 }
 
+static void canUsbReleaseCaptureStorage() {
+  portENTER_CRITICAL(&canUsbMux);
+  CanUsbFrame *frames = canUsbQueue.frames;
+  canUsbQueue.frames = nullptr;
+  canUsbQueue.active = false;
+  canUsbQueue.count = 0;
+  __atomic_store_n(&canUsbCapturing, false, __ATOMIC_RELEASE);
+  portEXIT_CRITICAL(&canUsbMux);
+  if (frames) canUsbFreeStorage(frames);
+}
+
 static void canUsbTask(void *) {
   char command[64] = {}, line[160] = {}, initialControllers[160] = {};
   size_t commandLength = 0, length = 0, offset = 0;
@@ -24,11 +35,7 @@ static void canUsbTask(void *) {
   for (;;) {
     if (!Serial) {
       // The hardware mode is deliberately retained on unplug, including PASSIVE.
-      portENTER_CRITICAL(&canUsbMux);
-      canUsbQueue.active = false;
-      canUsbQueue.count = 0;
-      __atomic_store_n(&canUsbCapturing, false, __ATOMIC_RELEASE);
-      portEXIT_CRITICAL(&canUsbMux);
+      canUsbReleaseCaptureStorage();
       length = offset = commandLength = 0;
       commandOverflow = stopping = controllersDue = reportDue = false;
       if (wasConnected) Serial.flush(); // HW CDC discards TX buffering when disconnected
@@ -79,7 +86,11 @@ static void canUsbTask(void *) {
           length = (size_t)snprintf(line, sizeof(line), "@ERROR,session_busy\n");
         } else {
           const bool passive = strcmp(command, "LOGGER START PASSIVE") == 0;
-          if (!canUsbRequestMode(passive)) {
+          CanUsbFrame *frames = canUsbAllocateCaptureStorage();
+          if (!frames) {
+            length = (size_t)snprintf(line, sizeof(line), "@ERROR,psram_unavailable\n");
+          } else if (!canUsbRequestMode(passive)) {
+            canUsbFreeStorage(frames);
             length = (size_t)snprintf(line, sizeof(line), "@ERROR,mode_transition_failed\n");
           } else {
             // Baseline precedes capture admission, so early controller loss is
@@ -88,7 +99,7 @@ static void canUsbTask(void *) {
             if (!nextSession) ++nextSession;
             canUsbFormatControllers(initialControllers, sizeof(initialControllers), nextSession);
             portENTER_CRITICAL(&canUsbMux);
-            canUsbQueue.start(); emitted = 0;
+            canUsbQueue.start(frames); emitted = 0;
             __atomic_store_n(&canUsbCapturing, true, __ATOMIC_RELEASE);
             const uint32_t session = canUsbQueue.session;
             portEXIT_CRITICAL(&canUsbMux);
@@ -136,7 +147,10 @@ static void canUsbTask(void *) {
           finalStop ? "STOP" : "STAT", (unsigned long)session,
           (unsigned long long)seen, (unsigned long long)queued,
           (unsigned long long)dropped, (unsigned long long)(queued - emitted));
-      if (finalStop) stopping = false;
+      if (finalStop) {
+        canUsbReleaseCaptureStorage();
+        stopping = false;
+      }
       reportDue = false; lastStatus = now;
       continue;
     }

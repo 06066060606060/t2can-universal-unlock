@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 
-<html lang="ko">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" name="viewport"/>
@@ -122,6 +122,10 @@ body.modelSProfile .page[data-page="settings"] .modelSMenuHidden,body.modelSProf
    Devices tab already uses, so they carry no local styling here; the tab only
    adds the centring override next to that component's definition. */
 body.modelSProfile #panelServiceModeSettings #serviceModeSection,body.modelSProfile #panelServiceModeSettings #serviceModeBus{display:none!important}
+
+#panelLighting .labControlRow:first-child>div{flex:1;min-width:0}
+#panelLighting .labControlRow:first-child .labControlSub{max-width:none}
+#r79SummonCard>.summonCardHeader{padding:18px 18px 4px}
 </style>
 
 
@@ -622,9 +626,18 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 #t2PreviewControls summary{cursor:pointer;font-size:12px;font-weight:650}#t2PreviewControls[open] summary{margin-bottom:16px}
 </style>
 <script id="demo-api">(()=>{
+  const demoLanguage=document.documentElement.lang;
+  const demoPaths={en:'dashboard_demo.html','zh-CN':'zh-CN/dashboard_demo.zh-CN.html','zh-TW':'zh-TW/dashboard_demo.zh-TW.html'};
+  window.__t2DemoLanguageNavigate=language=>{
+    const root=new URL(demoLanguage==='en'?'./':'../',location.href);
+    const url=new URL(demoPaths[language],root);
+    url.search=location.search;
+    url.hash='language';
+    location.assign(url.href);
+  };
   const send=value=>Promise.resolve(new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}}));
   const query=new URLSearchParams(location.search),requestedModel=Number(query.get('previewModel'));
-  const model=[1,2,3,4,5,6].includes(requestedModel)?requestedModel:6;
+  const model=[1,2,3,4,5,6].includes(requestedModel)?requestedModel:3;
   const topology=[1,6].includes(model)?1:Number(query.get('previewTopology'))===3?3:2;
   const turn=topology===3?0:model===4&&Number(query.get('previewTurn'))!==1?2:1;
   let ap=['OFF','AUTOSTEER','NOA'].includes(query.get('previewAp'))?query.get('previewAp'):'OFF';
@@ -664,14 +677,24 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
   const preheatRefresh=()=>{preheat.active=preheat.enabled&&preheatSupported;preheat.heatingActive=preheat.active;preheat.blockedReason=preheat.enabled?'NONE':'DISABLED';preheat.statorHeatFrontKw=preheat.active?3.6:0;preheat.statorHeatRearKw=preheat.active?3.6:0;preheat.statorHeatKw=preheat.active?7.2:0;preheat.ptHpPowerW=preheat.active?7200:0;preheat.lastTxRaw=preheat.active?'AB 50 C8 13 FF 03 8E 14':'';};
   const isa={enabled:false,supported:true,active:false};
   const continuous={enabled:false,method:model===3||model===5?1:2,supported:![1,6].includes(model),effectiveEnabled:false,state:'DISABLED',supportReason:'Simulated vehicle capabilities',blockedReason:'NONE',attempts:0,txOk:0,txFail:0};
-  const fsd={ok:true,supported:![1,6].includes(model)&&[2,3].includes(topology),labEnabled:true,enableEcho:false,enableValue:1,enableOriginal:0,enableAgeMs:25,enableRx:1240,enableTxOk:0,enableTxFail:0,profileEcho:false,profileValue:1,profileOriginal:1,profileAgeMs:25,profileRx:1200,profileTxOk:0,profileTxFail:0,pauseOnAp:false,apBlocked:false};
-  const ulc={ok:true,alcMode:0,lab3f8AlcMode:0,autoLaneChangeEnabled:false,uiAutoLaneChangeEnabled:false,uiAutoLaneChangeBus:0,ulcNoConfirmEnabled:false,ulcNoConfirmTiming:0,ulcOffHighwayMode:255,ulcBlindMode:255,gateOpen:false,txOk:0,txFail:0};
+  const fsdKey='t2DeveloperTest-'+model+'-'+topology;
+  const fsdSettings={ok:true,supported:![1,6].includes(model)&&[2,3].includes(topology),enabled:false,values:0,driverDoorButton:false,apBlocked:false,driverDoorAvailable:false,mux0Fresh:true,mux2Fresh:false,txOk:0,txFail:0,driverProfileFresh:topology!==3,driverProfileIndex:3};
+  for(let i=0;i<8;i++)fsdSettings['stock'+i]=0;
+  try{const saved=JSON.parse(localStorage.getItem(fsdKey)||'{}');fsdSettings.enabled=saved.enabled===true;fsdSettings.values=Number(saved.values)&2;fsdSettings.driverDoorButton=saved.driverDoorButton===true}catch(e){}
+  const saveFsd=()=>{try{localStorage.setItem(fsdKey,JSON.stringify({enabled:fsdSettings.enabled,values:fsdSettings.values,driverDoorButton:fsdSettings.driverDoorButton}))}catch(e){}};
+  let fsdSpeed=40;
+  window.__t2DemoSetFsdSpeed=speed=>{fsdSpeed=Number(speed);};
+  window.__t2DemoDriverDoorPress=()=>{if(!fsdSettings.supported||!fsdSettings.driverDoorButton||apActive||!(fsdSpeed>5))return false;fsdSettings.enabled=!fsdSettings.enabled;saveFsd();if(typeof fetchFsdSettings==='function')fetchFsdSettings();return true;};
+  window.__t2DemoDriverProfileReadback=value=>{fsdSettings.driverProfileIndex=Number(value)&15;if(typeof fetchFsdSettings==='function')fetchFsdSettings();};
+  const ulc={ok:true,stalkConfirmSupported:true,stalkConfirmEnabled:false,stalkConfirmTimingMode:0,stalkConfirmGateOpen:false,alcMode:0,lab3f8AlcMode:0,autoLaneChangeEnabled:false,uiAutoLaneChangeEnabled:false,uiAutoLaneChangeBus:0,ulcNoConfirmEnabled:false,ulcNoConfirmTiming:0,ulcOffHighwayMode:255,ulcBlindMode:255,gateOpen:false,txOk:0,txFail:0};
   const summon={ok:true,tlssc:false,tlsscHighwayGateEnabled:false,tlsscBlockInNoa:false,tlsscInjectedActive:false,sessionActive:false,canState:1,canStateName:'RUNNING',gearState:1,gearRaw:1,gearName:'P',txOk:0,txFail:0,rx280:200,rx921:1000,rx1016:300,apActive};
   const blink={...homeFast.blink,enabled:true,delayMs:300,seen249:true,cksumSelfTest:true,realRaw:'40 A6 00 30 40 00 71 9E',visualDebugRx:1240,alcValid:true,alcState:8,activeTurn:0,behaviorType:0,autoRetryCount:0,visualFresh:true,visualAgeMs:20,autoRemainMs:0,autoRetryInMs:0,noaStabilizationSeconds:10,cancelPauseSeconds:20};
+  const parkBlockKey='t2canDemoParkBlock',parkBlock={ok:true,enabled:localStorage.getItem('t2canDemoParkBlock')==='1',blocked:false,purgePending:false};
+  window.__t2DemoSetSummonState=(parked,summoning)=>{summon.gearName=parked?'P':'D';summon.sessionActive=!!summoning;parkBlock.blocked=parkBlock.enabled&&(!!parked||!!summoning);if(typeof fetchParkTxBlock==='function')fetchParkTxBlock();};
   const r79ap={ok:true,enabled:false,mode:0,delaySeconds:2,allowManualDriving:false};
   const genericConfig={ok:true,enabled:false,supported:true};
   const nativeSetAp=window.__t2PreviewSetAp;
-  window.__t2PreviewSetAp=next=>{nativeSetAp(next);Object.assign(blink,homeFast.blink);summon.apActive=apActive;fsd.apBlocked=fsd.pauseOnAp&&apActive;};
+  window.__t2PreviewSetAp=next=>{nativeSetAp(next);Object.assign(blink,homeFast.blink);summon.apActive=apActive;};
   window.__t2DemoRequests=[];
 
   window.XMLHttpRequest=class {constructor(){this.upload={};}open(){}setRequestHeader(){}send(){throw new Error('Firmware upload is unavailable in the offline demo');}abort(){}};
@@ -681,6 +704,11 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
     window.__t2DemoRequests.push({path:routePath,query:u.search,method:init.method||'GET'});
     if(window.__t2DemoRequests.length>250)window.__t2DemoRequests.shift();
     const path=routePath,params=u.searchParams;
+    if(path==='/api/dashboard/language'){
+      const language=init.method==='POST'?params.get('language'):demoLanguage;
+      if(!Object.hasOwn(demoPaths,language))return new Response(JSON.stringify({error:'invalid-language'}),{status:400});
+      return send({ok:true,language});
+    }
     const update=state=>{for(const [key,value] of params){state[key]=value==='true'?true:value==='false'?false:/^-?\d+(\.\d+)?$/.test(value)?Number(value):value;}return state;};
 
     if(path==='/api/features/preheat'){
@@ -703,15 +731,23 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
       const key={'s3xy':'s3xy','banned':'banned','door-cancel':'doorCancel','ap-drive-profile':'apDriveProfile','tlssc-restore':'tlsscRestore'}[path.split('/').pop()];
       if(key&&params.has('enabled'))features[key]=params.get('enabled')==='1';
       if(params.has('regen'))features.apDriveProfileRegenRaw=Number(params.get('regen'));
-      fsd.labEnabled=features.lab;if(!features.lab){fsd.profileEcho=fsd.pauseOnAp=false;}
+
       return send({...features,ok:true});
     }
     if(path==='/api/isa-suppression/config'){if(params.has('enabled'))isa.enabled=params.get('enabled')==='1';return send(isa);}
     if(path==='/api/continuous-ap/config'){update(continuous);if(params.has('enabled'))continuous.enabled=params.get('enabled')==='1';continuous.effectiveEnabled=continuous.enabled&&continuous.supported;continuous.state=continuous.effectiveEnabled?'WAITING':'DISABLED';return send(continuous);}
-    if(path.startsWith('/api/lab/fsd/')){if(path.endsWith('/update')){const key=params.get('field');if(key==='pauseOnAp')fsd.pauseOnAp=params.get('enabled')==='1';else{fsd[key+'Echo']=params.get('enabled')==='1';fsd[key+'Value']=Number(params.get('value'));}}fsd.apBlocked=fsd.pauseOnAp&&apActive;return send(fsd);}
-    if(path.startsWith('/api/lab/service-mode/')){const supported=topology!==3,bus=topology===1?'CAN B':'CAN A';return send({ok:true,supported,available:supported&&features.lab,bus});}
+    if(path.startsWith('/api/lab/service-mode/')){const supported=topology!==3,bus=topology===1?'CAN B':'CAN A';return send({ok:true,supported,available:supported&&features.lab,bus,restoreTxOk:0,restoreTxFail:0,tlsscRestore:!!features.tlsscRestore,restoreSupported:!!features.tlsscRestoreSupported,restoreBus:[1,6].includes(model)?'CAN A':'CAN B'});}
+    if(path==='/api/fsd/stats'||path==='/api/fsd/update'){
+      if(path.endsWith('/update')){
+        if(!fsdSettings.supported)return new Response(JSON.stringify({error:'unsupported-profile'}),{status:409,headers:{'Content-Type':'application/json'}});
+        if(!['0','1'].includes(params.get('enabled'))||!['0','2'].includes(params.get('values'))||!['0','1'].includes(params.get('driverDoorButton')))return new Response(JSON.stringify({error:'invalid-settings'}),{status:400,headers:{'Content-Type':'application/json'}});
+        fsdSettings.enabled=params.get('enabled')==='1';fsdSettings.values=Number(params.get('values'));fsdSettings.driverDoorButton=params.get('driverDoorButton')==='1';saveFsd();
+      }
+      fsdSettings.driverDoorAvailable=fsdSettings.supported&&fsdSettings.driverDoorButton&&!apActive&&fsdSpeed>5;return send(fsdSettings);
+    }
+    if(path.startsWith('/api/r79/park-block/')){if(path.endsWith('/update')){parkBlock.enabled=params.get('enabled')==='1';localStorage.setItem(parkBlockKey,parkBlock.enabled?'1':'0');}parkBlock.blocked=parkBlock.enabled&&(summon.gearName==='P'||summon.sessionActive);return send(parkBlock);}
     if(path.startsWith('/api/r79/ap-control/')){update(r79ap);for(const key of ['enabled','allowManualDriving'])if(params.has(key))r79ap[key]=params.get(key)==='1';return send(r79ap);}
-    if(path.startsWith('/api/ulc/')||path.startsWith('/api/lab/auto-lane-change/')){update(ulc);if(params.has('enabled'))ulc.uiAutoLaneChangeEnabled=params.get('enabled')==='1';if(params.has('confirm'))ulc.ulcNoConfirmEnabled=params.get('confirm')==='1';return send(ulc);}
+    if(path.startsWith('/api/ulc/')||path.startsWith('/api/lab/auto-lane-change/')){update(ulc);if(params.has('enabled'))ulc.uiAutoLaneChangeEnabled=params.get('enabled')==='1';if(params.has('confirm'))ulc.stalkConfirmEnabled=ulc.ulcNoConfirmEnabled=params.get('confirm')==='1';if(params.has('timing'))ulc.stalkConfirmTimingMode=Number(params.get('timing'))===1?1:0;ulc.stalkConfirmGateOpen=ulc.stalkConfirmEnabled&&(ulc.stalkConfirmTimingMode===1||apActive);return send(ulc);}
     if(path==='/api/summon/stats')return send(summon);if(path==='/api/summon/tlssc-enable'){summon.tlssc=true;homeSlow.summon.tlssc=true;return send(summon);}if(path==='/api/summon/tlssc-disable'){summon.tlssc=false;homeSlow.summon.tlssc=false;return send(summon);}if(path==='/api/summon/tlssc-highway-gate'){summon.tlsscHighwayGateEnabled=params.get('enabled')==='1';return send(summon);}if(path==='/api/summon/tlssc-noa-block'){summon.tlsscBlockInNoa=params.get('enabled')==='1';return send(summon);}
     if(path.startsWith('/api/tlssc/')){if(path.endsWith('/enable'))summon.tlssc=true;if(path.endsWith('/disable'))summon.tlssc=false;if(params.has('enabled'))summon.tlssc=params.get('enabled')==='1';if(params.has('highway'))summon.tlsscHighwayGateEnabled=params.get('highway')==='1';if(params.has('noa'))summon.tlsscBlockInNoa=params.get('noa')==='1';homeSlow.summon.tlssc=summon.tlssc;return send({...summon,...r79});}
     if(path.startsWith('/api/blinkA/')){update(blink);if(path.endsWith('/enable'))blink.enabled=true;if(path.endsWith('/disable'))blink.enabled=false;homeFast.blink.enabled=blink.enabled;homeSlow.blink.enabled=blink.enabled;return send(blink);}
@@ -780,6 +816,35 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
   };
 })();
 </script>
+<script id="lighting-preview">// Offline Lighting preview only: no vehicle or controller is contacted.
+(()=>{
+  const original=window.fetch;
+  const saved={apForcedHighBeam:false,highBeamStrobe:false,rearFogStrobe:false,dynamicBrakeMode:0};
+  const reply=(value,status=200)=>Promise.resolve(new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}}));
+  window.fetch=(input,init={})=>{
+    const u=new URL(typeof input==='string'?input:input.url,location.href),path=u.pathname.replace(/^\/[A-Za-z]:/,'');
+    if(path!=='/api/lighting/stats'&&path!=='/api/lighting/update')return original(input,init);
+    const state=window.__t2PreviewState||{},model=state.model??window.__t2ProfileId??6,topology=state.topology??2;
+    const supported=model!==6&&topology!==3,stalkSupported=supported&&state.turn===1;
+    if(window.__t2DemoRequests)window.__t2DemoRequests.push({path,query:u.search,method:init.method||'GET'});
+    if(path.endsWith('/update')){
+      if(!supported)return reply({error:'lighting-not-supported-for-profile-topology'},409);
+      if(init.method!=='POST')return reply({error:'method-not-allowed'},405);
+      const next={...saved};
+      for(const [key,value] of u.searchParams){
+        if(!Object.hasOwn(saved,key)||!(key==='dynamicBrakeMode'?['0','1','2']:['0','1']).includes(value))return reply({error:'invalid-setting'},400);
+        if(['apForcedHighBeam','highBeamStrobe'].includes(key)&&value==='1'&&!stalkSupported)return reply({error:'stalk-required'},409);
+        next[key]=key==='dynamicBrakeMode'?Number(value):value==='1';
+      }
+      Object.assign(saved,next);
+    }
+    return reply({ok:true,...saved,supported,stalkSupported,bus:!supported?'Unavailable':model===1?'CAN B':'CAN A',apActive:state.ap!=='OFF',running:false,highBeamStrobeRunning:false,rearFogStrobeRunning:false,txOk:0,txFail:0});
+  };
+})();
+</script>
+
+
+<script id="dcas-preview">(()=>{const original=window.fetch,key='dcas-pr33-'+location.pathname;let config={dcas:true,addw:false,enabled:false,percent:10,profile:255};try{Object.assign(config,JSON.parse(localStorage.getItem(key)||'{}'))}catch(e){}if(![0,5,10].includes(Number(config.percent)))config.percent=10;if(![255,0,1,2,3,4].includes(Number(config.profile)))config.profile=255;const send=(s,status=200)=>new Response(JSON.stringify(s),{status,headers:{'Content-Type':'application/json'}});window.fetch=async(input,init={})=>{const u=new URL(typeof input==='string'?input:input.url,location.href),path=u.pathname.replace(/^\/[A-Za-z]:/,'');if(path!=='/api/max-offset/stats'&&path!=='/api/max-offset/update')return original(input,init);const model=window.__t2PreviewState?.model??window.__t2ProfileId??3;const supported=model!==6;if(path.endsWith('/update')){if(init.method!=='POST')return send({error:'method-not-allowed'},405);if(!supported)return send({error:'unsupported-profile'},409);window.__t2DemoRequests?.push({path,query:u.search,method:init.method});const q=u.searchParams;if(![...q.keys()].length||[...q.keys()].some(k=>!['dcas','enabled','addw','percent','profile'].includes(k)))return send({error:'invalid-setting'},400);for(const k of ['dcas','enabled','addw'])if(q.has(k)&&!['0','1','false','true'].includes(q.get(k)))return send({error:'invalid-bool'},400);if(q.has('percent')&&![0,5,10].includes(Number(q.get('percent'))))return send({error:'invalid-percent'},400);if(q.has('profile')&&![255,0,1,2,3,4].includes(Number(q.get('profile'))))return send({error:'invalid-profile'},400);for(const k of ['dcas','enabled','addw'])if(q.has(k))config[k]=q.get(k)==='1'||q.get(k)==='true';for(const k of ['percent','profile'])if(q.has(k))config[k]=Number(q.get(k));try{localStorage.setItem(key,JSON.stringify(config))}catch(e){}}const active=window.__t2PreviewState?.ap;return send({...config,supported,apActive:active==='AUTOSTEER'||active==='NOA',aAllowed:true,bAllowed:model!==1,aFresh:true,bFresh:model!==1,aDcas:1,bDcas:1,aAddwAllowed:supported,bAddwAllowed:supported,aAddw:1,bAddw:1,aOffset:5,bOffset:5,aProfile:1,bProfile:1,dcasTxOk:0,dcasTxFail:0,mux2TxOk:0,mux2TxFail:0});};})();</script>
 </head>
 <body class="t2-2027" data-ap="STANDBY">
 <details aria-label="预览控制" id="t2PreviewControls"><summary>演示控制 · 模拟车辆</summary>
@@ -794,7 +859,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
   <div class="previewControlsLabel">车型</div>
   <div aria-label="车型" class="previewModelChoices" role="group">
     <button data-preview-model="6" type="button">Model S/X MCU2 HW3</button>
-    <button data-preview-model="1" type="button">Model Y L</button>
+    <button data-preview-model="1" type="button">Model Y/YL 2026</button>
     <button data-preview-model="2" type="button">Y Juniper</button>
     <button data-preview-model="3" type="button">Y 旧款</button>
     <button data-preview-model="4" type="button">3 Highland</button>
@@ -824,7 +889,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 <div class="setupSafety"><div class="setupSafetyDot"></div><div><div class="setupSafetyTitle">车辆功能已暂停</div><div class="setupSafetyText">保存配置并重启 T-2CAN 后，车辆功能才会启动。</div></div></div>
 <div class="vehicleChooser" id="vehicleChooser">
 <button class="vehicleChoice" data-vehicle="MODEL_S_2017"><div class="vehicleChoiceName">MODEL S/X MCU2 HW3</div><div class="vehicleChoiceMeta">固定 · PARTY CAN A + VH CAN B</div><span class="vehicleChoiceBadge">S</span></button>
-<button class="vehicleChoice" data-vehicle="MODEL_YL"><div class="vehicleChoiceName">Model Y L</div><div class="vehicleChoiceMeta">固定 · PARTY CAN A + VH CAN B</div><span class="vehicleChoiceBadge">YL</span></button>
+<button class="vehicleChoice" data-vehicle="MODEL_YL"><div class="vehicleChoiceName">Model Y/YL 2026</div><div class="vehicleChoiceMeta">固定 · PARTY CAN A + VH CAN B</div><span class="vehicleChoiceBadge">YL</span></button>
 <button class="vehicleChoice" data-vehicle="MODEL_Y_JUNIPER"><div class="vehicleChoiceName">Model Y Juniper</div><div class="vehicleChoiceMeta">下一步选择 CAN 连接方式<br/>车身 + 底盘或 PARTY + 底盘</div><span class="vehicleChoiceBadge">YJ</span></button>
 <button class="vehicleChoice" data-vehicle="MODEL_Y_LEGACY"><div class="vehicleChoiceName">Model Y 旧款</div><div class="vehicleChoiceMeta">下一步选择 CAN 连接方式<br/>车身 + 底盘或 PARTY + 底盘</div><span class="vehicleChoiceBadge">Y</span></button>
 <button class="vehicleChoice" data-vehicle="MODEL_3_HIGHLAND"><div class="vehicleChoiceName">Model 3 Highland</div><div class="vehicleChoiceMeta">下一步选择 CAN 连接方式<br/>车身 + 底盘或 PARTY + 底盘</div><span class="vehicleChoiceBadge">3H</span></button>
@@ -892,7 +957,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 <main class="page" data-page="settings">
 <div class="pageTitle">设置</div><div class="pageSub">车辆功能、无线连接和设备管理。</div>
 <section class="card profile profileCompact">
-<div class="profileCompactMain"><span class="profileBadge" id="activeProfileBadge">YL</span><div class="profileIdentity"><div class="profileEyebrow">车辆配置 · 启动时锁定</div><span class="profileModel" id="activeProfileModel">Model Y L</span><div class="profileVersion" id="profileVersion">T-2CAN · —</div></div><button class="profileChangeInline" id="changeProfileBtn">更改</button></div>
+<div class="profileCompactMain"><span class="profileBadge" id="activeProfileBadge">YL</span><div class="profileIdentity"><div class="profileEyebrow">车辆配置 · 启动时锁定</div><span class="profileModel" id="activeProfileModel">Model Y/YL 2026</span><div class="profileVersion" id="profileVersion">T-2CAN · —</div></div><button class="profileChangeInline" id="changeProfileBtn">更改</button></div>
 <div class="profileChips"><span id="activeProfileCan">PARTY + VH</span><span id="activeProfileTurn">拨杆 · 0x249</span><span id="activeProfileCaps">NAG · ADV EAP · EU</span></div>
 </section>
 <div class="sectionhead"><div class="sectiontitle">功能</div><div class="sectionnote">车辆功能</div></div>
@@ -900,10 +965,11 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 <div class="listrow clickable" data-panel="panelNag" id="nagSettingsRow"><div><div class="listkey">NAG 提醒抑制</div><div class="listdesc" id="setNagDesc">减少自动辅助驾驶期间方向盘上的接管提醒。</div></div><span class="chev">›</span></div>
 <div class="listrow modelSMenuHidden" id="isaSuppressionRow"><div><div class="listkey">ISA 提醒抑制</div><div class="listdesc" id="isaSuppressionDesc">减少自动辅助驾驶期间的 ISA 警告音。</div><div class="listdesc" id="isaSuppressionSaveState" aria-live="polite"></div></div><label class="toggle"><input id="isaSuppressionToggle" type="checkbox" disabled/><span class="track"></span></label></div>
 <div class="listrow modelSMenuHidden" id="driverMonitoringRow"><div><div class="listkey">关闭驾驶员监控</div><div class="listdesc" id="driverMonitoringDesc">请求在自动辅助驾驶期间关闭车内摄像头监控。</div><div class="listdesc" id="driverMonitoringSaveState" aria-live="polite"></div></div><label class="toggle"><input id="driverMonitoringToggle" type="checkbox" disabled/><span class="track"></span></label></div>
-<div class="listrow clickable modelSMenuHidden" data-panel="panelVisionControl"><div><div class="listkey">视觉限速控制</div><div class="listdesc">请求关闭视觉限速控制。</div></div><div class="rowRight"><span class="value" id="visionControlRowState">关闭</span><span class="chev">›</span></div></div>
 <div class="listrow clickable" data-panel="panelBlink" id="blinkSettingsRow"><div><div class="listkey">自动转向灯</div><div class="listdesc" id="setBlinkDesc">在 NOA 变道时自动开启转向灯。</div></div><span class="chev">›</span></div>
+<div class="listrow clickable" data-panel="panelLighting"><div><div class="listkey">灯光功能</div><div class="listdesc">设置自动驾驶远光灯和动态刹车灯。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelTlssc"><div><div class="listkey">TLSSC</div><div class="listdesc">请求在 AP 期间启用红绿灯和停车标志控制。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelLabAutoLaneChange"><div><div class="listkey">启用自动变道</div><div class="listdesc">标准 AP 自动变道（实验性）</div></div><div class="rowRight"><span class="value">实验</span><span class="chev">›</span></div></div>
+<div class="listrow clickable" id="confirmFreeSettingsRow" data-panel="panelUlc"><div><div class="listkey">免确认变道</div><div class="listdesc">变换车道无需再次确认。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable modelSMenuHidden" data-panel="panelPedalMap" id="pedalMapSettingsRow"><div><div class="listkey">加速响应</div><div class="listdesc" id="pedalMapSettingsDesc">更改本次驾驶的加速响应。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable modelSMenuHidden" data-panel="panelApDriveProfile" id="apDriveProfileSettingsRow"><div><div class="listkey">AP 加速 / 能量回收</div><div class="listdesc" id="apDriveProfileDesc">AP 期间使用 Chill 加速和所选能量回收设置。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelBatteryPreheat" id="batteryPreheatSettingsRow"><div><div class="listkey">电池预热</div><div class="listdesc">预热电池并查看热状态。</div></div><span class="chev">›</span></div>
@@ -911,16 +977,19 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 </section>
 <div class="sectionhead"><div class="sectiontitle">实验功能</div></div>
 <section class="card" id="experimentalSettingsCard">
+<div class="listrow clickable modelSMenuHidden" data-panel="panelVisionControl"><div><div class="listkey">视觉限速控制</div><div class="listdesc">请求关闭视觉限速控制。</div></div><div class="rowRight"><span class="value" id="visionControlRowState">关闭</span><span class="chev">›</span></div></div>
 <div class="listrow clickable" data-panel="panelR79"><div><div class="listkey">R79 模式</div><div class="listdesc">选择 R79 覆盖模式及应用时机。</div></div><span class="chev">›</span></div>
-<div id="fsdLabSection" class="listrow clickable modelSMenuHidden hiddenByProfile" data-panel="panelFsdVisualisation"><div><div class="listkey">FSD 可视化</div><div class="listdesc">实验功能</div></div><span class="chev">›</span></div>
+
 <div class="listrow clickable" data-panel="panelCountry" id="countryOverrideSettingsRow"><div><div class="listkey">国家 / 地图</div><div class="listdesc">更改国家和地图信号。</div></div><div class="rowRight"><span class="value" id="countryOverrideRowState">原厂 / 原厂</span><span class="chev">›</span></div></div>
 <div class="listrow clickable modelSMenuHidden" data-panel="panelUlc"><div><div class="listkey">变道</div><div class="listdesc" id="setAlcDesc">非高速公路变道</div></div><span class="chev">›</span></div>
 <div class="listrow clickable modelSMenuHidden" data-panel="panelContinuousAp" id="continuousApSettingsRow"><div><div class="listkey">连续 AP（实验性）</div><div class="listdesc" id="continuousApDesc">收到转向灯变道信号后重新接入 AP。</div></div><span class="chev">›</span></div>
-<div class="listrow clickable" data-panel="panelR79ApControl"><div><div class="listkey">R79 AP 控制</div><div class="listdesc">在 AP 期间阻止或延迟 R79。</div></div><span class="chev">›</span></div>
+
+<div id="developerTestSettingsRow" class="listrow clickable modelSMenuHidden hiddenByProfile" data-panel="panelFsdVisualisation"><div><div class="listkey">Developer Test</div><div class="listdesc">实验功能</div></div><span class="chev">›</span></div>
 </section>
 <div class="sectionhead"><div class="sectiontitle">系统</div><div class="sectionnote">T-2CAN</div></div>
 <section class="card">
 <div class="listrow clickable" data-panel="panelAbout"><div><div class="listkey">关于</div><div class="listdesc">固件版本及项目链接</div></div><span class="chev">›</span></div>
+<div class="listrow clickable" data-panel="panelLanguage"><div><div class="listkey">语言</div></div><div class="rowRight"><span class="value" id="dashboardLanguageSummary">简体中文</span><span class="chev">›</span></div></div>
 <div class="listrow clickable" data-panel="panelWireless"><div><div class="listkey">无线连接</div><div class="listdesc" id="wirelessDesc">蓝牙、S3XY 自动重连和 Wi-Fi</div></div><span class="chev">›</span></div>
 
 <div class="listrow settingChoiceRow"><div><div class="listkey">外观</div><div class="listdesc" id="dashboardThemeDesc">跟随手机设置</div></div><div class="settingChoiceButtons" role="group" aria-label="界面外观"><button type="button" data-theme-choice="system" aria-pressed="false">跟随手机</button><button type="button" data-theme-choice="light" aria-pressed="false">浅色</button><button type="button" data-theme-choice="dark" aria-pressed="false">深色</button></div><select aria-label="界面外观设置值" class="settingSourceSelect" id="dashboardThemeMode" tabindex="-1" aria-hidden="true"><option value="system">跟随手机</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
@@ -1008,17 +1077,16 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 </div>
 <section class="panel" id="panelServiceModeSettings"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">服务模式</div><div class="panelSub" id="serviceModeBus">车身</div><section class="card" id="serviceModeSection"><div class="labControlRow"><div><div class="labControlTitle">开启服务模式</div><div class="labControlSub">0x339 · DLC 8</div></div><button type="button" class="btn" id="serviceModeEnter" disabled>开启</button></div><div class="softNote" id="serviceModeStatus" role="status" aria-live="polite">等待 BODY 总线可用。</div></section><div class="sectionhead dangerZoneHead" id="bannedDangerHead"><div class="sectiontitle"><span class="statusTag">危险</span></div><div class="sectionnote"></div></div><section class="card bannedDangerZone" id="bannedDangerZone">
 <div class="listrow vehicleStatusRestore" id="tlsscRestoreRow"><div><div class="listkey dangerKey">恢复 TLSSC</div><div class="listdesc dangerDesc" id="tlsscRestoreDesc">TLSSC 恢复覆盖可能导致封禁</div></div><label class="toggle"><input id="tlsscRestoreToggle" type="checkbox"/><span class="track"></span></label></div>
+<div class="body"><div class="r"><span>恢复发送成功 / 失败</span><span id="chinaRestoreTx">—</span></div></div>
+
+
 </section></div></section>
-<section class="panel" id="panelFsdVisualisation"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">FSD 可视化</div><div class="panelSub">实验功能</div><section class="card">
-<div class="settingToggleRow"><div><div class="listkey">UI_enableFullSelfDriving</div><div class="listdesc">0x3FD · MUX 0 · bit 46 → 1 · 回显</div></div><label class="toggle"><input id="fsdEnableEcho" type="checkbox" disabled/><span class="track"></span></label></div>
-<div class="body"><div class="r"><span class="rk2">原始值 · 数据年龄</span><span id="fsdEnableOriginal">—</span></div><div class="r"><span class="rk2">接收 · 发送成功 / 失败</span><span id="fsdEnableStats">—</span></div></div>
-<div class="settingToggleRow"><div><div class="listkey">AP 期间暂停</div><div class="listdesc">AP 启用时暂停注入；AP 退出后恢复。</div></div><label class="toggle"><input id="fsdPauseOnAp" type="checkbox" disabled/><span class="track"></span></label></div><div class="softNote">FSD 可视化会阻止 AP 启用</div><div class="softNote" id="fsdLabStatus" role="status" aria-live="polite">等待状态。</div></section></div></section>
+<section class="panel" id="panelFsdVisualisation"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">Developer Test</div><div class="panelSub">实验功能；启用后无法使用自动辅助驾驶。</div><section class="card" id="dcasSettingsCard"><div class="body" style="padding:18px 18px 4px"><div class="sectiontitle">DCAS / 速度偏移</div></div><div class="labControlRow"><div><div class="labControlTitle">清除 DCAS 行为</div><div class="labControlSub">开启：使用驾驶风格。关闭：使用速度偏移。</div></div><label class="toggle"><input aria-label="清除 DCAS 行为" id="dcasToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div style="min-width:0;overflow-wrap:anywhere"><div class="labControlTitle">UI_applyADDWWarnings</div><div class="labControlSub">AP 启用时，回显接收帧并将此值设为 0。关闭时保留原始值。</div><div class="labControlSub" id="addwWarningsRead">CAN A / CAN B: — / —</div></div><label class="toggle"><input aria-label="UI_applyADDWWarnings" id="addwWarningsToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">驾驶风格</div><div class="labControlSub">Stock 保留车辆原始驾驶风格。</div></div><select aria-label="驾驶风格" class="selectArrow labSelect" id="drivingProfile" disabled><option value="255">Stock · 跟随车辆</option><option value="0">Chill · 舒适</option><option value="1">Normal · 标准</option><option value="2">Assertive · 积极</option><option value="3">Mad Max · 极速</option><option value="4">Conservative · 保守</option></select></div><div class="labControlRow"><div><div class="labControlTitle">发送速度偏移</div><div class="labControlSub">仅在清除 DCAS 关闭时生效。</div></div><label class="toggle"><input aria-label="发送速度偏移" id="maxOffsetToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">最高速度偏移 %</div><div class="labControlSub">0 / 5 / 10</div></div><select aria-label="最高速度偏移 %" class="selectArrow labSelect" id="maxOffsetPercent" disabled><option value="0">0%</option><option value="5">5%</option><option value="10">10%</option></select></div><div class="body"><div class="r"><span class="rk2">CAN A · 原始值</span><span id="maxOffsetCanA">—</span></div><div class="r"><span class="rk2">CAN B · 原始值</span><span id="maxOffsetCanB">—</span></div><div class="r"><span class="rk2">DCAS 发送成功 / 失败</span><span id="dcasTx">—</span></div><div class="r"><span class="rk2">MUX2 发送成功 / 失败</span><span id="maxOffsetTx">—</span></div></div><div class="softNote">独立于 Enable。仅在 AP 已启用时发送（状态 3–6，数据不超过 3 秒）。</div><div class="softNote" id="maxOffsetState">—</div><div class="softNote" id="maxOffsetSaveState" role="status">正在读取状态…</div></section><section class="card"><div class="labControlRow"><div class="labControlTitle">启用高级驾驶画面</div><label class="toggle"><input id="fsdMaster" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">通过驾驶员车门按钮切换</div><div class="labControlSub">未启用 AP 时，按下驾驶员车门按钮可开启或关闭此功能。</div></div><label class="toggle"><input id="fsdDoorButton" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div style="min-width:0;overflow-wrap:anywhere"><div class="labControlTitle">启用“高级驾驶画面”</div><div class="labControlSub" id="fsdRead1">读取车辆的辅助驾驶画面信号。</div></div><label class="toggle"><input aria-label="Enable FSD Visualisation" id="fsdField1" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div style="min-width:0;overflow-wrap:anywhere"><div class="labControlTitle">UI_driverProfileIndex</div><div class="labControlSub">BODY · 0x286 · UI_driverProfileRecall2</div></div><div class="labValueV" id="fsdDriverProfileRead">—</div></div><div class="body"><div class="r"><span>TX 成功 / 失败</span><span id="fsdSettingsTx">—</span></div></div><div class="softNote" id="fsdSettingsStatus" role="status">正在载入…</div><div class="softNote">此设置可启用 FSD 可视化，但启用期间无法使用 AP（需要 FSD 订阅）。</div></section>
+</div></section>
 <section class="panel" id="panelVisionControl"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">视觉限速控制</div><div class="panelSub">自动辅助驾驶期间生效 · 默认关闭</div>
 <section class="card"><div class="labControlRow"><div><div class="labControlTitle">关闭视觉限速控制</div><div class="labControlSub">默认关闭</div></div><label class="toggle"><input aria-label="关闭视觉限速控制" id="visionControlDisableToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow tuUiHidden" id="visionControlBusWrap"><div><div class="labControlTitle">注入总线</div><div class="labControlSub">选择此请求使用的 CAN 总线</div></div><select aria-label="可视化速度控制注入总线" class="selectArrow labSelect" id="visionControlBus" disabled><option value="0">底盘</option><option value="1">车身</option></select></div><div class="softNote tuUiHidden" id="visionControlBusUnavailable">当前拓扑不支持已保存的车身配置。请选择底盘以使用此请求。</div><div class="body"><div class="r"><span class="rk2">请求状态</span><span id="visionControlState">—</span></div><div class="r"><span class="rk2">原厂 → 请求 bit49</span><span id="visionControlStock">— → —</span></div><div class="r"><span class="rk2">所选总线 · RX / 时效</span><span id="visionControlRoute">—</span></div><div class="r"><span class="rk2">TX 成功 / 失败</span><span id="visionControlTx">0 / 0</span></div></div><div class="softNote">AP 状态数据有效时，请求将 0x3FD MUX1 bit49 设为 0。关闭时保留原厂值。车辆是否接受该请求，以及相关的减速效果，尚未验证。</div><div class="softNote" id="visionControlSaveState" role="status">正在载入已保存设置…</div></section>
 </div></section>
-<section class="panel" id="panelR79ApControl"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">R79 AP 控制</div><div class="panelSub">分别设置 AP 期间和手动驾驶时的 R79 行为。</div>
-<section class="card"><div class="labControlRow"><div><div class="labControlTitle">R79 AP 控制</div><div class="labControlSub">关闭时保留默认 AP 行为</div></div><label class="toggle"><input aria-label="R79 AP 控制" id="r79ApControlToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">允许手动驾驶期间使用 R79</div><div class="labControlSub">独立设置 · 默认关闭</div></div><label class="toggle"><input aria-label="允许手动驾驶期间使用 R79" id="r79AllowManualDriving" type="checkbox" disabled/><span class="track"></span></label></div><div class="tuUiHidden" id="r79ApControls"><div class="labControlRow"><div><div class="labControlTitle">AP 策略</div></div><select aria-label="R79 AP 策略" class="selectArrow labSelect" id="r79ApControlMode" disabled><option value="0">AP 期间阻止</option><option value="1">AP 结束后延迟</option></select></div><div class="fieldgrid tuUiHidden" id="r79ApDelayWrap"><div class="field full"><label for="r79ApDelaySeconds">AP 延迟（秒）</label><input aria-label="R79 AP 延迟（秒）" id="r79ApDelaySeconds" inputmode="numeric" min="2" max="10" step="1" type="number" value="2" disabled/></div></div></div><div class="body"><div class="r"><span class="rk2">门控状态</span><span id="r79ApGateState">—</span></div><div class="r"><span class="rk2">剩余</span><span id="r79ApRemaining">—</span></div></div><div class="softNote">开启后仅绕过手动 D/R 抑制。现有 AP 策略和传输安全机制仍然有效。</div><div class="softNote" id="r79ApSaveState" role="status">正在载入已保存设置…</div></section>
-</div></section>
+
 
 
 <section class="panel" id="panelNagModeH"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">NAG 提醒抑制</div></div><div class="panelHero" id="humanLabHero">模式 H</div><div class="panelSub" id="humanLabSub">模式 H 配置调节和实时引擎监控。</div>
@@ -1098,12 +1166,9 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 <div class="labValueGrid"><div class="labValue"><div class="labValueK">R79 门控</div><div class="labValueV" id="countryOverrideGate">—</div></div><div class="labValue"><div class="labValueK">TX 成功 / 失败</div><div class="labValueV" id="countryOverrideTx">—</div></div></div>
 <div class="body"><div class="r"><span class="rk2">RX 0x238 / 0x7FF A / B</span><span id="countryOverrideRx">—</span></div><div class="r"><span class="rk2">因门控阻止的目标报文</span><span id="countryOverrideBlocked">—</span></div><div class="r"><span class="rk2">上次 TX 尝试</span><span class="labRaw" id="countryOverrideLast">—</span></div></div>
 <div class="softNote">国家和地图区域可以分别选择。国家选择原厂值时会保留原始数值；美国对应 840 / US，韩国对应 410 / KR，新西兰对应 554 / NZ。地图区域选择原厂值时会保留原区域；美国对应 0，韩国对应 7。国家设置会影响 0x238 和 0x7FF 第 1 页；地图区域只影响 0x7FF 第 3 页。左舵 / 右舵车辆以及无效或未知的原厂值都会保留。</div>
-<div class="softNote">0x238 路由：Model YL · CAN B VH；标准车身 + 底盘 · CAN A 车身、CAN B 底盘；标准 PARTY + 底盘 · CAN B 底盘。0x7FF 跟随 CAN A 或 CAN B 上实际收到的 RX。缺少原厂来源时不会创建报文。</div>
+<div class="softNote">0x238 路由：Model Y/YL 2026 · CAN B VH；标准车身 + 底盘 · CAN A 车身、CAN B 底盘；标准 PARTY + 底盘 · CAN B 底盘。0x7FF 跟随 CAN A 或 CAN B 上实际收到的 RX。缺少原厂来源时不会创建报文。</div>
 </section>
-<section class="card"><div class="monitorHeader"><div class="labControlTitle">R79 原厂值监控</div><div class="labControlSub" style="margin-top:4px">只读显示 CAN B 最近一次实际收到的 0x3FD MUX1 报文中的数值。</div></div>
-<div class="labValueGrid"><div class="labValue"><div class="labValueK">原厂 BIT19</div><div class="labValueV" id="countryR79StockBit19">—</div></div><div class="labValue"><div class="labValueK">原厂 BIT47</div><div class="labValueV" id="countryR79StockBit47">—</div></div></div>
-<div class="body"><div class="r"><span class="rk2">模板 / 时效 / RX</span><span id="countryR79StockMeta">等待 0x3FD MUX1</span></div><div class="r"><span class="rk2">原始值</span><span class="labRaw" id="countryR79StockRaw">—</span></div></div>
-<div class="softNote">仅供监控。数值采样发生在 R79 覆盖 bit19=0 和所选 bit47 策略之前。</div></section>
+
 </div></section>
 <section class="panel" id="panelLabCapture"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">CAN 研究记录</div><div class="panelSub" id="researchCaptureTopology">CAN A + CAN B 研究记录器，支持自动重新准备多段录制。</div>
 <section class="card">
@@ -1255,14 +1320,24 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 </div></section>
 <section class="panel" id="panelBlink"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">自动转向灯</div><div class="panelSub">检测到 NOA 变道后，等待所设延迟再触发转向灯。启动等待和取消等待分别设置。</div>
 <section class="card"><div class="settingToggleRow"><div><div class="listkey">已启用</div><div class="listdesc" id="blinkPanelState">—</div></div><label class="toggle"><input id="blinkToggle2" type="checkbox"/><span class="track"></span></label></div><div class="settingToggleRow"><div><div class="listkey">车门按键取消变道</div><div class="listdesc" id="doorCancelDesc">按下前车门开启按键可取消变道。</div></div><label class="toggle"><input id="doorCancelToggle" type="checkbox"/><span class="track"></span></label></div><div class="fieldgrid"><div class="field full"><label>转向灯延迟（秒）</label><input id="blinkDelay" inputmode="decimal" max="30" min="0" step="0.1" type="number"/></div></div><div class="controlgrid"><button class="btn primary" id="blinkApply" style="grid-column:1/-1">保存延迟</button></div><div class="fieldgrid"><div class="field"><label>NOA 启动等待（秒）</label><input id="blinkNoaStabilization" inputmode="numeric" max="20" min="1" step="1" type="number" value="10"/></div><div class="field"><label>取消等待（秒）</label><input id="blinkCancelPause" inputmode="numeric" max="100" min="10" step="1" type="number" value="20"/></div></div><div class="controlgrid"><button class="btn primary" id="blinkTimingApply" style="grid-column:1/-1">保存等待时间</button></div></section>
-<section class="card"><div class="labControlRow"><div><div class="labControlTitle">转向灯发送模式</div><div class="labControlSub">同样适用于 S3XY 转向灯按键</div></div><select aria-label="转向灯发送模式" class="selectArrow labSelect" id="blinkTxMode"><option value="0">发送一次</option><option value="1">350 毫秒突发</option></select></div><div class="labValueGrid"><div class="labValue"><div class="labValueK">当前来源</div><div class="labValueV" id="blinkTxSource">无</div></div><div class="labValue"><div class="labValueK">上次结果</div><div class="labValueV" id="blinkTxLast">—</div></div></div><div class="body"><div class="r"><span class="rk2">请求 / 已阻止</span><span id="blinkTxRequests">0 / 0</span></div><div class="r"><span class="rk2">TX 成功 / 失败</span><span id="blinkTxCounts">0 / 0</span></div></div><div class="softNote">Model YL 默认使用单次 TX；其他支持的 Model 3/Y 配置在保存选择前默认使用 350 毫秒突发。</div></section>
+<section class="card"><div class="labControlRow"><div><div class="labControlTitle">转向灯发送模式</div><div class="labControlSub">同样适用于 S3XY 转向灯按键</div></div><select aria-label="转向灯发送模式" class="selectArrow labSelect" id="blinkTxMode"><option value="0">发送一次</option><option value="1">350 毫秒突发</option></select></div><div class="labValueGrid"><div class="labValue"><div class="labValueK">当前来源</div><div class="labValueV" id="blinkTxSource">无</div></div><div class="labValue"><div class="labValueK">上次结果</div><div class="labValueV" id="blinkTxLast">—</div></div></div><div class="body"><div class="r"><span class="rk2">请求 / 已阻止</span><span id="blinkTxRequests">0 / 0</span></div><div class="r"><span class="rk2">TX 成功 / 失败</span><span id="blinkTxCounts">0 / 0</span></div></div><div class="softNote">Model Y/YL 2026 默认使用单次 TX；其他支持的 Model 3/Y 配置在保存选择前默认使用 350 毫秒突发。</div></section>
 <section class="card"><div class="body"><div class="r"><span class="rk2">门控</span><span id="blinkGate">—</span></div><div class="r"><span class="rk2">NOA 稳定等待</span><span id="blinkNoaState">—</span></div><div class="r"><span class="rk2">取消暂停</span><span id="blinkPauseState">—</span></div><div class="r"><span class="rk2">自动布防</span><span id="blinkArmed">—</span></div><div class="r"><span class="rk2">倒计时</span><span id="blinkRemain">—</span></div><div class="r"><span class="rk2">行为</span><span id="blinkBehavior">—</span></div><div class="r"><span class="rk2">ALC 状态</span><span id="blinkAlc">—</span></div><div class="r"><span class="rk2">ALC 方向门控</span><span id="blinkAlcGate">—</span></div><div class="r"><span class="rk2">0x24A 数据时效</span><span id="blinkVisualFresh">—</span></div><div class="r"><span class="rk2">当前转向灯</span><span id="blinkTurn">—</span></div><div class="r"><span class="rk2">0x24A RX</span><span id="blink24a">—</span></div><div class="r"><span class="rk2">0x249 校验和</span><span id="blinkCk">—</span></div><div class="r"><span class="rk2">0x249 原始值</span><span id="blinkRaw">—</span></div></div></section>
 </div></section>
 
 <section class="panel" id="panelR79"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">R79 模式</div><div class="panelSub">模式 1 / 2 · 手动驾驶时在 D/R 挡抑制注入。</div>
+<section class="card"><div class="labControlRow"><div><div class="labControlTitle">R79 AP 控制</div><div class="labControlSub">关闭时保留默认 AP 行为</div></div><label class="toggle"><input aria-label="R79 AP 控制" id="r79ApControlToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">允许手动驾驶期间使用 R79</div><div class="labControlSub">独立设置 · 默认关闭</div></div><label class="toggle"><input aria-label="允许手动驾驶期间使用 R79" id="r79AllowManualDriving" type="checkbox" disabled/><span class="track"></span></label></div><div class="tuUiHidden" id="r79ApControls"><div class="labControlRow"><div><div class="labControlTitle">AP 策略</div></div><select aria-label="R79 AP 策略" class="selectArrow labSelect" id="r79ApControlMode" disabled><option value="0">AP 期间阻止</option><option value="1">AP 结束后延迟</option></select></div><div class="fieldgrid tuUiHidden" id="r79ApDelayWrap"><div class="field full"><label for="r79ApDelaySeconds">AP 延迟（秒）</label><input aria-label="R79 AP 延迟（秒）" id="r79ApDelaySeconds" inputmode="numeric" min="2" max="10" step="1" type="number" value="2" disabled/></div></div></div><div class="body"><div class="r"><span class="rk2">门控状态</span><span id="r79ApGateState">—</span></div><div class="r"><span class="rk2">剩余</span><span id="r79ApRemaining">—</span></div></div><div class="softNote">开启后仅绕过手动 D/R 抑制。现有 AP 策略和传输安全机制仍然有效。</div><div class="softNote" id="r79ApSaveState" role="status">正在载入已保存设置…</div></section>
+
+
 <section class="card tuUiHidden" id="r79Hw3Wrap"><div class="settingToggleRow"><div><div class="listkey">V12 / V13 HW3</div><div class="listdesc">旧款 Model 3 / Y · 关闭：bit47 强制为 1 · 开启：原厂值</div></div><label class="toggle"><input aria-label="V12 / V13 HW3" id="r79Hw3Toggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="softNote tuUiHidden" id="r79Hw3SaveState" role="status">正在载入已保存设置…</div><div class="body"><div class="r"><span class="rk2">R79 bit47 · RX → TX</span><span id="r79Bit47Value">—</span></div></div></section>
+<section class="card" id="r79SummonCard"><div class="summonCardHeader"><div class="sectiontitle">召唤</div></div>
+<div class="labControlRow"><div><div class="labControlTitle">禁用 EU/召唤注入</div><div class="labControlSub">在 P 挡或召唤期间阻止所有总线上的注入。</div></div><label class="toggle"><input aria-label="禁用 EU/召唤注入" id="r79BlockPark" type="checkbox" disabled/><span class="track"></span></label></div><div class="softNote" id="r79ParkBlockStatus" role="status">加载中…</div></section>
 <section class="card"><div class="labControlRow"><div><div class="labControlTitle">R79 模式</div></div><select aria-label="R79 模式" class="selectArrow labSelect" id="r79Mode"><option value="1">模式 1</option><option value="2">模式 2</option></select></div><div class="labControlRow"><div><div class="labControlTitle">R79 bit18</div><div class="labControlSub" id="r79Bit18Desc">默认原厂值</div></div><select aria-label="R79 bit18 策略" class="selectArrow labSelect" id="r79Bit18Mode"><option value="0">原厂值</option><option value="1">强制为 0</option></select></div><div id="r79Mode1Controls"><div class="labControlRow"><div><div class="labControlTitle">模式 1 MUX1 TX</div><div class="labControlSub">等待 2 毫秒</div></div><select aria-label="模式 1 MUX1 发送等待时间" class="selectArrow labSelect" id="r79Mode1TxWait"><option value="0">快速回显 · 0 毫秒</option><option selected value="1">等待 2 毫秒</option></select></div><div class="settingToggleRow"><div><div class="listkey">模式 1 MUX2 后重新注入</div><div class="listdesc">MUX2 后发送一次</div></div><label class="toggle"><input checked id="r79Mode1Reinject" type="checkbox"/><span class="track"></span></label></div><div class="fieldgrid"><div class="field full"><label>MUX2 后延迟（毫秒）</label><input id="r79Mode1DelayMs" inputmode="numeric" max="340" min="0" step="1" type="number" value="150"/></div></div><div class="controlgrid"><button class="btn primary" id="r79Mode1Apply" style="grid-column:1/-1">应用</button></div></div><div class="tuUiHidden" id="r79Mode2Controls"><div class="settingToggleRow"><div><div class="listkey">模式 2 MUX2 重新注入</div><div class="listdesc">可选单次发送 · 不重试或清空队列</div></div><label class="toggle"><input id="r79Mode2Reinject" type="checkbox"/><span class="track"></span></label></div><div class="fieldgrid"><div class="field full"><label>MUX2 延迟（毫秒）</label><input id="r79Mode2DelayMs" inputmode="numeric" max="2000" min="0" step="1" type="number" value="150"/></div></div><div class="controlgrid"><button class="btn primary" id="r79Mode2Apply" style="grid-column:1/-1">应用时机</button></div></div></section>
+<section class="card"><div class="monitorHeader"><div class="labControlTitle">R79 原厂值监控</div><div class="labControlSub" style="margin-top:4px">只读显示 CAN B 最近一次实际收到的 0x3FD MUX1 报文中的数值。</div></div>
+<div class="labValueGrid"><div class="labValue"><div class="labValueK">原厂 BIT19</div><div class="labValueV" id="countryR79StockBit19">—</div></div><div class="labValue"><div class="labValueK">原厂 BIT47</div><div class="labValueV" id="countryR79StockBit47">—</div></div></div>
+<div class="body"><div class="r"><span class="rk2">模板 / 时效 / RX</span><span id="countryR79StockMeta">等待 0x3FD MUX1</span></div><div class="r"><span class="rk2">原始值</span><span class="labRaw" id="countryR79StockRaw">—</span></div></div>
+<div class="softNote">仅供监控。数值采样发生在 R79 覆盖 bit19=0 和所选 bit47 策略之前。</div></section>
 </div></section>
+<section class="panel" id="panelLighting"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">灯光功能</div><div class="panelSub">设置自动驾驶远光灯和动态刹车灯。</div><section class="card"><div class="labControlRow"><div><div class="labControlTitle">自动驾驶时手动开远光</div><div class="labControlSub">自动驾驶中向前推一次拨杆开启，再推一次关闭。</div></div><label class="toggle"><input aria-label="自动驾驶时手动开远光" id="lightingAp" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">远光灯频闪</div><div class="labControlSub">仅授权拨杆手势。快速拉动拨杆三次启动，再拉一次停止。亮、灭各 70 毫秒。</div></div><label class="toggle"><input aria-label="远光灯频闪" id="lightingHighStrobe" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">后雾灯频闪</div><div class="labControlSub">按住右滚轮并向下滚动左滚轮，触发后雾灯闪烁 20 次。</div></div><label class="toggle"><input aria-label="后雾灯频闪" id="lightingRearFog" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">动态刹车灯</div><div class="labControlSub">踩刹车时让刹车灯闪烁提醒后车。</div></div><select aria-label="动态刹车灯" class="selectArrow labSelect" id="lightingBrake" disabled><option value="0">关闭</option><option value="1">轻踩</option><option value="2">深踩</option></select></div></section><div class="softNote" id="lightingStatus" role="status">加载中…</div></div></section>
 <section class="panel" id="panelTlssc"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">TLSSC</div><div class="panelSub">设置 AP 期间的红绿灯和停车标志控制标志。遇到高速公路或 NOA 阻止条件时，会解除覆盖。</div>
 <section class="card">
 <div class="settingToggleRow"><div><div class="listkey">已启用</div><div class="listdesc" id="tlsscPanelState">仅 AP 启用时</div></div><label class="toggle"><input id="tlsscToggle2" type="checkbox"/><span class="track"></span></label></div>
@@ -1299,6 +1374,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 <section class="card"><div class="listrow"><div><div class="listkey">固件版本：</div><strong id="sysFw">—</strong></div></div>
 <div class="listrow"><div style="min-width:0"><div class="listkey">源代码：</div><a href="https://github.com/06066060606060/t2can-universal-unlock" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">https://github.com/06066060606060/t2can-universal-unlock</a></div></div>
 <div class="listrow"><div style="min-width:0"><div class="listkey">项目 Discord：</div><a href="https://discord.gg/u8AvvVbJSm" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">https://discord.gg/u8AvvVbJSm</a></div></div></section></div></section>
+<section class="panel" id="panelLanguage"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">语言</div><div class="panelSub">选择仪表板语言。</div><section class="card"><div class="labControlRow"><div><div class="labControlTitle">语言</div></div><select aria-label="语言" class="selectArrow labSelect" id="dashboardLanguageSelect" disabled><option value="en">English</option><option value="zh-CN" selected>简体中文</option><option value="zh-TW">繁體中文</option></select></div><div class="softNote" id="dashboardLanguageStatus" role="status">正在载入…</div></section></div></section>
 <section class="panel" id="panelOta"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">固件更新</div><div class="panelSub">上传 Arduino 应用程序 .bin 文件。刷写成功后，T-2CAN 会自动重启。</div>
 <section class="card"><div class="ota"><div class="otaFileRow"><input accept=".bin,application/octet-stream" aria-label="固件 .bin 文件" class="otaFileInput" id="otaFile" tabindex="-1" type="file"/><button aria-controls="otaFile" class="otaFileButton" id="otaChooseFile" type="button">选择 .bin 文件</button><span aria-live="polite" class="otaFileName" id="otaFileName">未选择文件</span></div><button class="btn primary full" id="otaUpload">上传并刷写</button><div class="progress" id="otaProgress"><i id="otaBar"></i></div><div class="otaMsg" id="otaMsg">请选择要上传的固件文件。</div></div></section>
 </div></section>
@@ -1424,6 +1500,12 @@ function blinkerNoaSessionName(s){const n=String(s?.noaSessionStateName||'').toU
 function renderHomeBlinkerState(s){const e=$('blinkerState');if(!e)return;const n=blinkerNoaSessionName(s);let label="空闲",tone='';if(!s?.enabled)label="关闭";else if(s?.cancelPaused){label="已暂停";tone='warn'}else if(n==='STABILIZATION'){const remainingMs=Number(s?.noaStabilizationRemainingMs),configuredSeconds=Number(s?.noaStabilizationSeconds),seconds=Number.isFinite(remainingMs)?Math.max(1,Math.ceil(remainingMs/1000)):Math.max(1,Number.isFinite(configuredSeconds)?Math.ceil(configuredSeconds):1);label=seconds+'s';tone='warn'}else if(n==='READY'){label="就绪";tone='good'}else if(n==='EXIT_WAIT'){label="退出等待";tone='warn'}const size=label==="退出等待"?' blinkStateMedium':'';e.textContent=label;e.className='v '+tone+size}
 function renderBlinkTx(s){const sel=$('blinkTxMode');if(sel&&document.activeElement!==sel)sel.value=String(Number(s?.txMode)||0);if($('blinkTxSource'))$('blinkTxSource').textContent=s?.txActiveSource||'NONE';if($('blinkTxLast'))$('blinkTxLast').textContent=(s?.txLastSource||'NONE')+' · '+(s?.txLastResult||'NONE')+(Number(s?.txLastDirection)?(' · DIR '+s.txLastDirection):'');if($('blinkTxRequests'))$('blinkTxRequests').textContent=(s?.txRequests||0)+' / '+(s?.txBlocked||0);if($('blinkTxCounts'))$('blinkTxCounts').textContent=(s?.txOk||0)+' / '+(s?.txFail||0)}
 // END BLINK DELAY EDIT
+let lightingSaved=null,lightingBusy=false,lightingGeneration=0;
+function renderLighting(s){const available=!!s&&s.supported!==false;$('lightingHighStrobe').checked=available&&!!s.highBeamStrobe;$('lightingHighStrobe').disabled=lightingBusy||!available||!s.stalkSupported;$('lightingRearFog').checked=available&&!!s.rearFogStrobe;$('lightingRearFog').disabled=lightingBusy||!available;$('lightingAp').checked=available&&!!s.apForcedHighBeam;$('lightingAp').disabled=lightingBusy||!available||!s.stalkSupported;$('lightingBrake').value=String(available?s.dynamicBrakeMode??0:0);$('lightingBrake').disabled=lightingBusy||!available;}
+async function fetchLighting(){const g=lightingGeneration;try{const s=await jget('/api/lighting/stats');if(lightingBusy||g!==lightingGeneration)return;lightingSaved=s;renderLighting(s);$('lightingStatus').textContent=s.supported===false?"当前车型或 CAN 拓扑不支持此功能。":s.running?"AP 强制远光灯已启用":!s.stalkSupported?"AP 强制远光灯需要带拨杆的车型配置。":s.apForcedHighBeam?"已启用授权 · 在 AP 期间向前推拨杆启动":"就绪 · "+s.bus;}catch(e){if(lightingBusy||g!==lightingGeneration)return;lightingSaved=null;renderLighting(null);$('lightingStatus').textContent="控制器不可用";}}
+async function updateLighting(key){if(lightingBusy||!lightingSaved||lightingSaved.supported===false)return;const input={apForcedHighBeam:'lightingAp',highBeamStrobe:'lightingHighStrobe',rearFogStrobe:'lightingRearFog'}[key];const value=input?($(input).checked?'1':'0'):$('lightingBrake').value;lightingBusy=true;lightingGeneration++;renderLighting(lightingSaved);try{lightingSaved=await featurePostJson('/api/lighting/update?'+new URLSearchParams({[key]:value}));$('lightingStatus').textContent="已保存";}catch(e){try{lightingSaved=await jget('/api/lighting/stats')}catch(x){lightingSaved=null}$('lightingStatus').textContent="更新失败";}finally{lightingBusy=false;lightingGeneration++;renderLighting(lightingSaved);}}
+$('lightingHighStrobe').onchange=()=>updateLighting('highBeamStrobe');$('lightingRearFog').onchange=()=>updateLighting('rearFogStrobe');$('lightingAp').onchange=()=>updateLighting('apForcedHighBeam');$('lightingBrake').onchange=()=>updateLighting('dynamicBrakeMode');
+
 async function fetchBlink(prefetched=null,epoch=blinkDelayEdit.epoch){try{const s=prefetched||await jget('/api/blinkA/stats');if(epoch!==blinkDelayEdit.epoch||blinkDelayEdit.saving)return;lastBlink=s;const noaSession=blinkerNoaSessionName(s),ap=renderApPresentation(s.dasState,s.dasStateValid);syncChecks(['blinkToggle','blinkToggle2'],s.enabled);const sub=ap.state==='AUTOSTEER'?"等待 NOA":"仅 NOA · "+(Number(s.delayMs)/1000).toFixed(1)+' s';$('blinkSub').textContent=sub;$('setBlinkDesc').textContent="在 NOA 变道时自动开启转向灯。";renderHomeBlinkerState(s);$('blinkPanelState').textContent=!s.enabled?"已禁用":s.cancelPaused?"取消暂停":noaSession==='READY'?'Ready':noaSession==='STABILIZATION'?"稳定中":noaSession==='EXIT_WAIT'?"NOA 退出确认":"待机";if(!blinkDelayEdit.dirty&&document.activeElement!==$('blinkDelay'))$('blinkDelay').value=(Number(s.delayMs)/1000).toFixed(1);const noaInput=$('blinkNoaStabilization'),pauseInput=$('blinkCancelPause');if(!blinkTimingDirty&&!blinkTimingSaving){if(noaInput&&document.activeElement!==noaInput)noaInput.value=String(s.noaStabilizationSeconds??10);if(pauseInput&&document.activeElement!==pauseInput)pauseInput.value=String(s.cancelPauseSeconds??20)}renderBlinkDelayEdit();renderBlinkTimingEdit();renderBlinkTx(s);$('blinkGate').textContent=!s.dasStateValid?'AP UNKNOWN':s.cancelPaused?'PAUSED':noaSession==='READY'?'NOA · READY':noaSession==='STABILIZATION'?'STABILIZATION':noaSession==='EXIT_WAIT'?'NOA · EXIT WAIT':'BLOCKED';$('blinkNoaState').textContent=noaSession==='READY'?'READY':noaSession==='STABILIZATION'?('STABILIZATION · '+fmtMs(s.noaStabilizationRemainingMs)):noaSession==='EXIT_WAIT'?('EXIT WAIT · '+fmtMs(s.noaExitRemainingMs)):'NOA INACTIVE';$('blinkPauseState').textContent=s.cancelPaused?('PAUSED · '+fmtMs(s.cancelPauseRemainingMs)):'READY · '+(s.cancelPauseSeconds??20)+" 秒已设置";$('blinkArmed').textContent=!s.autoArmed?'IDLE':s.autoWaitingEligibility?'WAITING FOR LANE':'DELAY';$('blinkRemain').textContent=!s.autoArmed?'—':Number(s.autoRemainMs)>0?(s.autoRemainMs+" 毫秒延迟"):(s.autoRetryInMs+" 毫秒后重试");$('blinkBehavior').textContent=s.behaviorType+" · 次重试 "+(s.autoRetryCount||0);const an=Number(s.alcState);$('blinkAlc').textContent=s.alcValid?(an+' · '+(ALC[an]||'UNKNOWN')):'—';const ag=s.autoArmed?s.pendingAlcAllowed:s.alcDirectionAllowed;$('blinkAlcGate').textContent=ag?'ALLOW':s.autoWaitingEligibility?'WAIT · RETRY':'BLOCK';$('blinkAlcGate').className=ag?'good':s.autoWaitingEligibility?'warn':'';$('blinkVisualFresh').textContent=s.visualFresh?('FRESH · '+s.visualAgeMs+' ms'):('STALE · '+s.visualAgeMs+' ms');$('blinkTurn').textContent=TURN[s.activeTurn]??s.activeTurn;$('blinkCk').textContent=!s.seen249?'—':(s.cksumSelfTest?'OK':'MISMATCH');$('blinkRaw').textContent=s.realRaw||'—';$('blink24a').textContent=s.visualDebugRx??0}catch(e){}}
 async function fetchLab(prefetched=null){try{const s=prefetched||await jget('/api/ulc/stats');
   const noConfirmSupported=!!s.stalkConfirmSupported,noConfirmEnabled=noConfirmSupported&&!!s.stalkConfirmEnabled,noConfirmGate=!!s.stalkConfirmGateOpen,noConfirmTiming=Number(s.stalkConfirmTimingMode)===1?1:0;
@@ -1608,6 +1690,10 @@ function renderR79Summary(r){
   $('homeR79State').textContent=displayState;$('homeR79State').className='homeFeatureV '+cls;
   $('homeR79Reason').textContent=reason;if($('homeR79TxOk'))$('homeR79TxOk').textContent=r.txOk||0;if($('homeR79TxFail'))$('homeR79TxFail').textContent=r.txFail||0;$('homeR79Last').textContent=(r.lastTxValid||Number.isFinite(Number(r.lastTxAgeMs)))?fmtMs(r.lastTxAgeMs):'—';
 }
+let parkTxSaved=null,parkTxBusy=false,parkTxGeneration=0;
+function renderParkTxBlock(s){parkTxSaved=s;$('r79BlockPark').checked=!!s?.enabled;$('r79BlockPark').disabled=parkTxBusy||!s;$('r79ParkBlockStatus').textContent=!s?'控制器不可用':s.purgePending?'正在取消待发送帧…':!s.enabled?'关闭':s.blocked?'已启用 · 正在阻止注入':'已启用 · 等待 P 挡 / 召唤';}
+async function fetchParkTxBlock(){const g=parkTxGeneration;try{const s=await jget('/api/r79/park-block/stats');if(!parkTxBusy&&g===parkTxGeneration)renderParkTxBlock(s);}catch(e){if(!parkTxBusy&&g===parkTxGeneration)renderParkTxBlock(null);}}
+$('r79BlockPark').onchange=async()=>{if(parkTxBusy||!parkTxSaved)return;const enabled=$('r79BlockPark').checked;parkTxBusy=true;parkTxGeneration++;renderParkTxBlock(parkTxSaved);let failed=false;try{parkTxSaved=await featurePostJson('/api/r79/park-block/update?enabled='+(enabled?'1':'0'));}catch(e){failed=true;try{parkTxSaved=await jget('/api/r79/park-block/stats')}catch(x){parkTxSaved=null}}finally{parkTxBusy=false;parkTxGeneration++;renderParkTxBlock(parkTxSaved);if(failed)$('r79ParkBlockStatus').textContent='更新失败';}};
 let r79ApSaved=null,r79ApSaving=false,r79ApEpoch=0;
 function renderR79ApControl(s,force=false){
   if(!s)return;
@@ -1646,7 +1732,7 @@ async function updateR79Hw3(){
   finally{r79Hw3Saving=false;r79Hw3Epoch++;renderR79Hw3(r79Hw3Saved)}
 }
 $('r79Hw3Toggle').onchange=updateR79Hw3;
-async function fetchR79(prefetched=null){const hw3Epoch=r79Hw3Epoch;try{const r=prefetched||await jget('/api/r79/stats');
+async function fetchR79(prefetched=null){fetchParkTxBlock();const hw3Epoch=r79Hw3Epoch;try{const r=prefetched||await jget('/api/r79/stats');
   if(hw3Epoch===r79Hw3Epoch&&!r79Hw3Saving){r79Hw3Saved=r;renderR79Hw3(r);$('r79Hw3SaveState').textContent="设置已就绪"}
   const mode=Number(r.mode)===2?2:1,modeSelect=$('r79Mode'),bit18=$('r79Bit18Mode'),m1Wait=$('r79Mode1TxWait'),m1Reinject=$('r79Mode1Reinject'),m1Delay=$('r79Mode1DelayMs'),m1Controls=$('r79Mode1Controls'),reinject=$('r79Mode2Reinject'),m2Delay=$('r79Mode2DelayMs'),m2Controls=$('r79Mode2Controls');if(modeSelect&&document.activeElement!==modeSelect)modeSelect.value=String(mode);if(bit18&&document.activeElement!==bit18)bit18.value=String(r.bit18Mode??0);if(bit18)bit18.disabled=mode===2;if($('r79Bit18Desc'))$('r79Bit18Desc').textContent=mode===2?"模式 2 始终保留原厂 bit18 值":"模式 1 · 仅智能召唤 · 默认原厂值";if(m1Wait&&document.activeElement!==m1Wait)m1Wait.value=String(Number(r.mode1TxWaitMode)===0?0:1);if(m1Reinject)m1Reinject.checked=r.mode1ReinjectEnabled!==false;if(m1Delay&&document.activeElement!==m1Delay)m1Delay.value=String(r.mode1DelayMs??150);if(m1Delay)m1Delay.disabled=mode!==1||r.mode1ReinjectEnabled===false;if(m1Controls)m1Controls.classList.toggle('tuUiHidden',mode!==1);if(reinject)reinject.checked=!!r.mode2ReinjectEnabled;if(m2Delay&&document.activeElement!==m2Delay)m2Delay.value=String(r.mode2DelayMs??150);if(m2Delay)m2Delay.disabled=mode!==2||!r.mode2ReinjectEnabled;if(m2Controls)m2Controls.classList.toggle('tuUiHidden',mode!==2);
 }catch(e){}}
@@ -1879,9 +1965,11 @@ async function fetchHomeSnapshot(forceSlow=false){
     const s=await jget(url);renderHomeFast(s?.fast||{});if(s?.slow){renderHomeSlow(s.slow);homeSlowLast=Date.now()}
   }catch(e){}finally{pageSnapshotBusy=false}
 }
+
 let serviceModeBusy=false,serviceModeState=null;
 function renderServiceMode(s){
   serviceModeState=s;
+  $('chinaRestoreTx').textContent=s?s.restoreTxOk+' / '+s.restoreTxFail:'—';
   $('serviceModeEnter').disabled=serviceModeBusy||!s.available;
   $('serviceModeBus').textContent=s.supported?'BODY · '+s.bus:"BODY 不可用";
 }
@@ -1900,37 +1988,24 @@ async function sendServiceMode(enabled){
 $('serviceModeEnter').onclick=()=>sendServiceMode(true);
 
 
-let fsdLabBusy=false,fsdLabSeq=0,fsdLabState=null;
-function fsdLabStatusText(s){return s.apBlocked?"已暂停 · AP 已启用":s.pauseOnAp?"已保存可视化设置 · 已启用 AP 期间暂停":"已保存可视化设置 · 不受 AP 状态限制";}
-function renderFsdLab(s){
-  fsdLabState=s;
-  const allowed=!!s.supported;
-  $('fsdLabSection').classList.toggle('hiddenByProfile',!s.supported);
-  $('fsdEnableEcho').checked=!!s.enableEcho;
-  $('fsdEnableEcho').disabled=fsdLabBusy||!allowed;
-  $('fsdPauseOnAp').checked=!!s.pauseOnAp;
-  $('fsdPauseOnAp').disabled=fsdLabBusy||!allowed;
-  const raw=Number(s.enableOriginal),age=Number(s.enableAgeMs);
-  $('fsdEnableOriginal').textContent=raw<0?"尚未收到报文":String(raw)+' · '+fmtMs(age)+(age>3000?' · STALE':'');
-  $('fsdEnableStats').textContent=s.enableRx+' · '+s.enableTxOk+' / '+s.enableTxFail;
+let dcasSaved=null,dcasBusy=false,dcasGeneration=0;
+const dcasLabels={"blocked":"发送已被阻止","inactive": "未启用 · AP 未开启或数据过期", "profile": "DCAS + 驾驶风格", "dcas": "DCAS", "offset": "速度偏移", "off": "关闭", "saved": "已保存", "failed": "保存失败", "unavailable": "不可用"};
+function renderDcas(s){if(!s)return;const supported=s.supported!==false;$('dcasSettingsCard').classList.toggle('hiddenByProfile',!supported);$('dcasToggle').checked=!!s.dcas;$('dcasToggle').disabled=dcasBusy||!supported;$('addwWarningsToggle').checked=!!s.addw;$('addwWarningsToggle').disabled=dcasBusy||!supported;$('addwWarningsRead').textContent='CAN A / CAN B: '+(['a','b'].map(k=>s[k+'AddwAllowed']&&Number(s[k+'Addw'])>=0?String(s[k+'Addw']):'—').join(' / '));$('drivingProfile').value=String(s.profile);$('drivingProfile').disabled=dcasBusy||!supported||!s.dcas;$('maxOffsetToggle').checked=!!s.enabled;$('maxOffsetToggle').disabled=dcasBusy||!supported||s.dcas;$('maxOffsetPercent').value=String(s.percent);$('maxOffsetPercent').disabled=dcasBusy||!supported||s.dcas;for(const [key,id]of [['a','maxOffsetCanA'],['b','maxOffsetCanB']])$(id).textContent=s[key+'Allowed']?(String(s[key+'Dcas']??'—')+' / '+(s[key+'Fresh']?s[key+'Offset']+'% · '+s[key+'Profile']:'—')):dcasLabels.unavailable;$('dcasTx').textContent=s.dcasTxOk+' / '+s.dcasTxFail;$('maxOffsetTx').textContent=s.mux2TxOk+' / '+s.mux2TxFail;$('maxOffsetState').textContent=s.transportBlocked?dcasLabels.blocked:!s.apActive?dcasLabels.inactive:s.dcas?(Number(s.profile)===255?dcasLabels.dcas:dcasLabels.profile):s.enabled?dcasLabels.offset:s.addw?'UI_applyADDWWarnings = 0':dcasLabels.off;}
+async function fetchDcas(){const g=dcasGeneration;try{const s=await jget('/api/max-offset/stats');if(dcasBusy||g!==dcasGeneration)return;dcasSaved=s;renderDcas(s);$('maxOffsetSaveState').textContent=dcasLabels.saved}catch(e){if(!dcasBusy)$('maxOffsetSaveState').textContent=dcasLabels.failed;}}
+async function updateDcas(key){if(dcasBusy||!dcasSaved)return;const value=key==='addw'?($('addwWarningsToggle').checked?1:0):key==='dcas'?($('dcasToggle').checked?1:0):key==='enabled'?($('maxOffsetToggle').checked?1:0):key==='profile'?$('drivingProfile').value:$('maxOffsetPercent').value;dcasBusy=true;dcasGeneration++;renderDcas(dcasSaved);try{dcasSaved=await featurePostJson('/api/max-offset/update?'+key+'='+encodeURIComponent(value));$('maxOffsetSaveState').textContent=dcasLabels.saved}catch(e){try{dcasSaved=await jget('/api/max-offset/stats')}catch(x){}$('maxOffsetSaveState').textContent=dcasLabels.failed}finally{dcasBusy=false;dcasGeneration++;renderDcas(dcasSaved);}}
+$('dcasToggle').onchange=()=>updateDcas('dcas');$('addwWarningsToggle').onchange=()=>updateDcas('addw');$('maxOffsetToggle').onchange=()=>updateDcas('enabled');$('maxOffsetPercent').onchange=()=>updateDcas('percent');$('drivingProfile').onchange=()=>updateDcas('profile');
+
+let fsdSettingsSaved=null,fsdSettingsBusy=false,fsdSettingsGeneration=0;
+function renderFsdSettings(s){
+ $('fsdDoorButton').disabled=fsdSettingsBusy||!s||s.supported===false;$('fsdDoorButton').checked=!!s?.driverDoorButton;
+ $('fsdMaster').disabled=fsdSettingsBusy||!s||s.supported===false;$('fsdMaster').checked=!!s?.enabled;
+ $('fsdField1').disabled=fsdSettingsBusy||!s||s.supported===false;$('fsdField1').checked=!!(s?.values&2);$('fsdRead1').textContent='从底盘总线读取：'+(s?.mux0Fresh?s.stock1:'—');
+ $('fsdDriverProfileRead').textContent=s?.driverProfileFresh?String(s.driverProfileIndex):'—';
+ $('fsdSettingsTx').textContent=s?s.txOk+' / '+s.txFail:'—';
 }
-async function fetchFsdLab(){
-  if(fsdLabBusy)return;
-  const seq=fsdLabSeq;
-  try{const s=await jget('/api/lab/fsd/stats');if(seq!==fsdLabSeq||fsdLabBusy)return;renderFsdLab(s);$('fsdLabStatus').textContent=fsdLabStatusText(s);}
-  catch(e){if(seq===fsdLabSeq){$('fsdLabStatus').textContent="无法读取 FSD 状态。显示值可能已过期。";for(const id of ['fsdEnableEcho','fsdPauseOnAp'])$(id).disabled=true;}}
-}
-async function updateFsdLab(key){
-  if(fsdLabBusy)return;
-  const enabled=key==='pauseOnAp'?$('fsdPauseOnAp').checked:$('fsdEnableEcho').checked,value=key==='pauseOnAp'?'0':'1';
-  fsdLabBusy=true;fsdLabSeq++;
-  for(const id of ['fsdEnableEcho','fsdPauseOnAp'])$(id).disabled=true;
-  $('fsdLabStatus').textContent="正在保存…";
-  try{const s=await featurePostJson('/api/lab/fsd/update?field='+key+'&enabled='+(enabled?'1':'0')+'&value='+encodeURIComponent(value));fsdLabBusy=false;renderFsdLab(s);$('fsdLabStatus').textContent=fsdLabStatusText(s);}
-  catch(e){fsdLabBusy=false;const message=String(e.message||e);await fetchFsdLab();$('fsdLabStatus').textContent="更新失败："+message;}
-}
-$('fsdEnableEcho').onchange=()=>updateFsdLab('enable');
-$('fsdPauseOnAp').onchange=()=>updateFsdLab('pauseOnAp');
+async function fetchFsdSettings(){const generation=fsdSettingsGeneration;try{const s=await jget('/api/fsd/stats');if(fsdSettingsBusy||generation!==fsdSettingsGeneration)return;fsdSettingsSaved=s;renderFsdSettings(s);$('fsdSettingsStatus').textContent=s.supported===false?'当前车型不可用':!s.enabled?'回显已关闭':'回显已启用';}catch(e){if(fsdSettingsBusy||generation!==fsdSettingsGeneration)return;fsdSettingsSaved=null;renderFsdSettings(null);$('fsdSettingsStatus').textContent='控制器不可用';}}
+async function updateFsdSettings(){if(fsdSettingsBusy||!fsdSettingsSaved)return;const values=$('fsdField1').checked?2:0;const enabled=$('fsdMaster').checked,suspendAp=$('fsdDoorButton').checked;fsdSettingsBusy=true;fsdSettingsGeneration++;renderFsdSettings(fsdSettingsSaved);try{fsdSettingsSaved=await featurePostJson('/api/fsd/update?enabled='+(enabled?1:0)+'&values='+values+'&driverDoorButton='+(suspendAp?1:0));$('fsdSettingsStatus').textContent='Saved';}catch(e){fsdSettingsSaved=null;$('fsdSettingsStatus').textContent='失败或未确认';}finally{fsdSettingsBusy=false;fsdSettingsGeneration++;renderFsdSettings(fsdSettingsSaved);}}
+['fsdMaster','fsdDoorButton','fsdField1'].forEach(id=>$(id).onchange=updateFsdSettings);
 async function fetchSettingsSnapshot(){const s=await fetchPageSnapshot('settings-lite');if(s){renderSettingsLite(s);settingsLiteValid=true}}
 async function fetchHeartbeat(){await fetchPageSnapshot('heartbeat')}
 if($('countryOverrideMode'))$('countryOverrideMode').onchange=()=>updateCountryOverrideMode('countryMode');if($('countryMapMode'))$('countryMapMode').onchange=()=>updateCountryOverrideMode('mapMode');
@@ -2283,7 +2358,12 @@ setInterval(()=>{
   if(preheatSaved&&preheatSaved.packSeen===true)renderPreheatBms(preheatSaved);
 },3000);
 
-const pollLast={preheat:0,serviceMode:0,fsdLab:0,driverMonitoringRecovery:0,isaSuppressionRecovery:0,nag:0,blink:0,sum:0,sys:0,s3:0,ulc:0,autoLc:0,country:0,r79:0,humanLab:0,pedalMap:0,homeSnap:0,settingsSnap:0,heartbeat:0};
+let dashboardLanguageSaved=null,dashboardLanguageSaving=false;
+function renderDashboardLanguage(){const code=dashboardLanguageSaved?.language;$('dashboardLanguageSelect').disabled=dashboardLanguageSaving||!code;if(code){if(!dashboardLanguageSaving)$('dashboardLanguageSelect').value=code;$('dashboardLanguageSummary').textContent=code==='zh-TW'?'繁體中文':code==='zh-CN'?'简体中文':'English';}}
+async function fetchDashboardLanguage(){if(dashboardLanguageSaving)return;try{const s=await jget('/api/dashboard/language');if(dashboardLanguageSaving)return;dashboardLanguageSaved=s;renderDashboardLanguage();$('dashboardLanguageStatus').textContent="已保存";}catch(e){$('dashboardLanguageStatus').textContent="设置不可用";}}
+async function updateDashboardLanguage(){if(dashboardLanguageSaving||!dashboardLanguageSaved)return;const language=$('dashboardLanguageSelect').value;if(language===dashboardLanguageSaved.language)return;dashboardLanguageSaving=true;renderDashboardLanguage();$('dashboardLanguageStatus').textContent="正在切换语言…";try{dashboardLanguageSaved=await featurePostJson('/api/dashboard/language?'+new URLSearchParams({language}));if(window.__t2DemoLanguageNavigate)window.__t2DemoLanguageNavigate(language);else{location.hash='language';location.reload();}}catch(e){$('dashboardLanguageStatus').textContent="保存失败，请重试。";}finally{dashboardLanguageSaving=false;renderDashboardLanguage();}}
+$('dashboardLanguageSelect').onchange=updateDashboardLanguage;
+const pollLast={dcas:0,language:0,preheat:0,serviceMode:0,fsdSettings:0,driverMonitoringRecovery:0,isaSuppressionRecovery:0,nag:0,blink:0,sum:0,sys:0,s3:0,ulc:0,autoLc:0,country:0,r79:0,humanLab:0,pedalMap:0,homeSnap:0,settingsSnap:0,heartbeat:0};
 function activePanelId(){return document.querySelector('.panel.show')?.id||''}
 function pollDue(k,ms,fn,now,force=false){if(force||now-pollLast[k]>=ms){pollLast[k]=now;fn()}}
 function pollTick(force=false){
@@ -2292,18 +2372,19 @@ function pollTick(force=false){
   if(p){
     if(p==='panelNag')pollDue('nag',800,fetchNag,now,force);
     else if(p==='panelBlink')pollDue('blink',800,fetchBlink,now,force);
-    else if(p==='panelR79')pollDue('r79',800,fetchR79,now,force);
+    else if(p==='panelLighting')pollDue('lighting',800,fetchLighting,now,force);
+    else if(p==='panelR79'){pollDue('r79',800,fetchR79,now,force);pollDue('r79ApControl',800,fetchR79ApControl,now,force);;pollDue('country',800,fetchCountryOverrideLab,now,force)}
     else if(p==='panelTlssc')pollDue('sum',1200,fetchSum,now,force);
     else if(p==='panelDiag'){pollDue('sys',1600,fetchSys,now,force);pollDue('s3',1500,fetchS3,now,force)}
     else if(p==='panelWireless')pollDue('s3',1000,fetchS3,now,force);
     else if(p==='panelDevice'||p==='panelDeviceDiag'||p==='panelPair')pollDue('s3',800,fetchS3,now,force);
     else if(p==='panelOta'||p==='panelAbout')pollDue('sys',2500,fetchSys,now,force);
+    else if(p==='panelLanguage')pollDue('language',3000,fetchDashboardLanguage,now,force);
     else if(p==='panelServiceModeSettings')pollDue('serviceMode',1500,fetchServiceMode,now,force);
     else if(p==='panelBatteryPreheat')pollDue('preheat',1500,fetchPreheat,now,force);
-    else if(p==='panelFsdVisualisation')pollDue('fsdLab',1000,fetchFsdLab,now,force);
+    else if(p==='panelFsdVisualisation'){pollDue('fsdSettings',1000,fetchFsdSettings,now,force);pollDue('dcas',1000,fetchDcas,now,force);}
     else if(p==='panelContinuousAp')pollDue('continuousAp',800,fetchContinuousAp,now,force);
     else if(p==='panelVisionControl')pollDue('visionControl',800,fetchVisionControlLab,now,force);
-    else if(p==='panelR79ApControl')pollDue('r79ApControl',800,fetchR79ApControl,now,force);
     else if(p==='panelCountry')pollDue('country',800,fetchCountryOverrideLab,now,force);
     else if(p==='panelNagModeH')pollDue('humanLab',800,()=>fetchNagHumanLab(force),now,force);
     else if(p==='panelPedalMap')pollDue('pedalMap',700,fetchPedalMap,now,force);
@@ -2362,7 +2443,7 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
   const q=id=>document.getElementById(id);
   const PROFILES={
     6:{id:6,key:'MODEL_S_2017',name:'Model S/X MCU2 HW3',badge:'S',target:'Model S/X MCU2 HW3'},
-    1:{id:1,key:'MODEL_YL',name:'Model Y L',badge:'YL',target:'Model Y L'},
+    1:{id:1,key:'MODEL_YL',name:'Model Y/YL 2026',badge:'YL',target:'Model Y/YL 2026'},
     2:{id:2,key:'MODEL_Y_JUNIPER',name:'Model Y Juniper',badge:'YJ',target:'Model Y Juniper'},
     3:{id:3,key:'MODEL_Y_LEGACY',name:"Model Y 旧款",badge:'Y',target:"Model Y 旧款"},
     4:{id:4,key:'MODEL_3_HIGHLAND',name:'Model 3 Highland',badge:'3H',target:'Model 3 Highland'},
@@ -2421,7 +2502,7 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
     document.body.classList.add('setup-active');setupMessage(profileStatus?.nvsError?"NVS 存储不可用，无法保存车辆配置。请使用“恢复出厂设置”进行恢复；此操作会清除所有设置和 BLE 配对信息。":profileSaveUncertain?"无法确认保存结果。请重新连接 T-2CAN Wi-Fi，并在重试前使用“检查状态”。控制器可能已在重启。":'',profileSaveUncertain&&!profileStatus?.nvsError);setupUpdate();window.scrollTo(0,0);
   }
   function applyProfile(s){
-    profileStatus=s;window.__t2ProfileId=Number(s.profile);document.body.classList.toggle('modelSProfile',Number(s.profile)===6);q('fsdLabSection')?.classList.toggle('hiddenByProfile',Number(s.profile)===6||![2,3].includes(Number(s.topology)));window.__t2TopologyId=Number(s.topology);window.__t2PreheatSupported=!!s.preheatSupported;window.__t2PedalMapSupported=!!s.pedalMapSupported;window.__t2AdvancedEapSupported=!!s.advancedEapSupported;window.__t2TurnSignalSupported=Number(s.turn)!==0;window.__t2NagSupported=!!s.nagSupported;window.__t2NagTorqueSupported=!!s.nagTorqueSupported;window.__t2NagTsl9Supported=!!s.nagTsl9Supported;window.__t2CanBName=s.canB||'';renderR79Hw3(r79Hw3Saved);const p=PROFILES[Number(s.profile)],t=TOPOLOGIES[Number(s.topology)];if(!p||!t)return;
+    profileStatus=s;window.__t2ProfileId=Number(s.profile);document.body.classList.toggle('modelSProfile',Number(s.profile)===6);q('developerTestSettingsRow')?.classList.toggle('hiddenByProfile',Number(s.profile)===6||![1,2,3].includes(Number(s.topology)));window.__t2TopologyId=Number(s.topology);window.__t2PreheatSupported=!!s.preheatSupported;window.__t2PedalMapSupported=!!s.pedalMapSupported;window.__t2AdvancedEapSupported=!!s.advancedEapSupported;window.__t2TurnSignalSupported=Number(s.turn)!==0;window.__t2NagSupported=!!s.nagSupported;window.__t2NagTorqueSupported=!!s.nagTorqueSupported;window.__t2NagTsl9Supported=!!s.nagTsl9Supported;window.__t2CanBName=s.canB||'';renderR79Hw3(r79Hw3Saved);const p=PROFILES[Number(s.profile)],t=TOPOLOGIES[Number(s.topology)];if(!p||!t)return;
     q('activeProfileModel').textContent=p.name;q('activeProfileBadge').textContent=p.badge;q('activeProfileCan').textContent=s.topologyName||t.name;q('activeProfileTurn').textContent=turnText(s.turn);q('activeProfileCaps').textContent=[s.nagSupported?'✓ NAG':'— NAG',s.advancedEapSupported?'✓ ADV EAP':'— ADV EAP',s.euUnlockSupported?'✓ EU UNLOCK':'— EU UNLOCK'].join(' · ');
     const a=q('homeCanAName'),b=q('homeCanBName');if(a){a.textContent='CAN A';a.dataset.role=s.canA||t.canA.replace('CAN A · ','')}if(b){b.textContent='CAN B';b.dataset.role=s.canB||t.canB.replace('CAN B · ','')}
     const nagSupported=!!s.nagSupported,advSupported=!!s.advancedEapSupported;
@@ -2531,7 +2612,9 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
     setupMessage();applyProfile(s);document.body.classList.remove('setup-active');
     await refreshFeatures();await fetchDriverMonitoringControl();await fetchIsaSuppressionControl();await fetchContinuousAp();await fetchVisionControlLab();
     universalBootReady=true;otaUiPhase='idle';if(s.nagSupported){try{await loadNag()}catch(e){}}
-    forceHomeTop();forcePoll();
+    if(location.hash==='#language'){showPage('settings');openPanel('panelLanguage');}
+    else forceHomeTop();
+    forcePoll();
     if(otaJustUpdated)history.replaceState(null,'',location.pathname);
   }
   boot();
