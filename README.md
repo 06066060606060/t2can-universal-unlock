@@ -8,7 +8,7 @@
 
 --- 
 
-# T2CAN Universal Unlock v3.30.4
+# T2CAN Universal Unlock v3.30.5
 
 **Major Universal Release for Lilygo T2CAN**  
 **Release date:** 20 11 2026  
@@ -21,6 +21,8 @@ Join Discord server for more info:
 https://discord.gg/euPbYG8Npc
 
 ---
+# T2CAN Universal v3.30.5
+- Fix reboot issue with lighting
 # T2CAN Universal v3.30.4
 - Fix TSL9 mode scroll always up.
 - Correct TW text length.
