@@ -25,19 +25,24 @@ void portENTER_CRITICAL(int*){}void portEXIT_CRITICAL(int*){}
 int xSemaphoreTake(int,int){++barrierTakes;if(held)return 0;held=true;return 1;}void xSemaphoreGive(int){assert(held);held=false;}
 uint32_t millis(){return now;}bool canUsbPassive(){return passive;}bool p4CanAllRunning(){return ready;}
 uint8_t p4CanBusB(){return 1;}bool twaiNonSummonAdmissionOpen(){return admission;}
+void vTaskDelay(int){}
 using TaskHandle_t=void*;
-constexpr int pdPASS=1;
+constexpr uint32_t portMAX_DELAY=UINT32_MAX;
 struct LightingTaskStopped{};
-static bool createOk=true;
-static unsigned workerCreates=0,workerDeletes=0;
+static TaskHandle_t currentWorker=reinterpret_cast<TaskHandle_t>(uintptr_t(1));
+static uint32_t pendingNotifications=0,notificationCount=0;
 static std::vector<uint32_t> workerWaits;
 static void (*workerWaitHook)(uint32_t)=nullptr;
-int xTaskCreatePinnedToCore(void(*)(void*),const char*,int stack,void*,int,TaskHandle_t *handle,int core){
- assert(stack==4096&&core==0);if(!createOk)return 0;
- ++workerCreates;*handle=reinterpret_cast<TaskHandle_t>(uintptr_t(workerCreates));return pdPASS;
+TaskHandle_t xTaskGetCurrentTaskHandle(){return currentWorker;}
+void xTaskNotifyGive(TaskHandle_t worker){assert(worker==currentWorker&&!held);++pendingNotifications;++notificationCount;}
+uint32_t ulTaskNotifyTake(int clear,uint32_t timeout){
+ assert(!held);workerWaits.push_back(timeout);
+ if(workerWaitHook)workerWaitHook(timeout);
+ else if(timeout==portMAX_DELAY&&!pendingNotifications)throw LightingTaskStopped{};
+ uint32_t count=pendingNotifications;if(clear)pendingNotifications=0;
+ if(!count&&timeout!=portMAX_DELAY)now+=timeout;
+ return count;
 }
-void vTaskDelete(TaskHandle_t handle){assert(!handle&&!held);++workerDeletes;throw LightingTaskStopped{};}
-void vTaskDelay(int ticks){assert(!held&&ticks==5);workerWaits.push_back(ticks);assert(workerWaits.size()<300);if(workerWaitHook)workerWaitHook(ticks);now+=ticks;}
 
 struct CanFrame{uint32_t can_id=0;uint8_t can_dlc=0,bus=0,data[8]={};};
 std::vector<CanFrame> sent;bool txSuccess=true;
@@ -67,14 +72,21 @@ void stalk(uint8_t push,uint8_t turn=0,uint8_t bus=0){uint8_t d[4]={0,0xc7,0xb0,
 void dark(){uint8_t d[8]={};lightingObserve(0,0x3f5,8,d,3,now);}
 void body(){uint8_t d[8]={0xf1,0x09,0x20,0xa1,0x42,0xa9,0x35,0};d[7]=teslaAdditiveChecksumPure(0x3e9,d);lightingObserve(0,0x3e9,8,d,3,now);}
 void pedal(bool pressed,bool hard){uint8_t d[8]={};d[2]=pressed?2:0;d[3]=hard?81:0;lightingObserve(1,0x39d,5,d,3,now);}
-void reset(){lightingWorkerHandle=nullptr;lightingCleanupArmed=false;lightingCleanupMs=0;lightingWorkerStarting=false;workerCreates=workerDeletes=barrierTakes=0;createOk=writeOk=true;workerWaits.clear();workerWaitHook=nullptr;lightingState={};sent.clear();now=100;fresh();gateAPActive=true;lightingPermission=false;lightingBrakeMode=0;lightingHighStrobePermission=lightingRearFogPermission=false;canTxAdministrativeHold=false;activeTurnSignalVariant=1;txSuccess=ready=true;passive=false;activeTurn=0;canTxBarrierState.epoch=3;activeVehicleProfile=2;activeVehicleTopology=2;barrierOpen=true;twaiReady=true;admission=true;}
+void reset(){lightingWorkerHandle=nullptr;lightingCleanupArmed=false;lightingCleanupMs=0;pendingNotifications=notificationCount=barrierTakes=0;workerWaits.clear();workerWaitHook=nullptr;lightingState={};sent.clear();now=100;fresh();gateAPActive=true;lightingPermission=false;lightingBrakeMode=0;lightingHighStrobePermission=lightingRearFogPermission=false;canTxAdministrativeHold=false;activeTurnSignalVariant=1;txSuccess=ready=true;passive=false;activeTurn=0;canTxBarrierState.epoch=3;activeVehicleProfile=2;activeVehicleTopology=2;lightingTaskReady=true;barrierOpen=true;twaiReady=true;admission=true;}
 void rawStalk(uint8_t dir,uint8_t counter){uint8_t d[4]={0,uint8_t(0xc0u|(dir<<4)|counter),0xb0,0x31};d[0]=leftStalkChecksumPure(d,counter);lightingObserve(0,0x249,4,d,3,now);}
 void scroll(bool held,uint8_t mux=1,uint8_t bus=0){uint8_t d[8]={mux,uint8_t(held?0x20:0),uint8_t(held?0x3f:0),0,0,0,0,0x80};lightingObserve(bus,0x3c2,8,d,3,now);}
 void fogTemplate(){uint8_t d[8]={0x54,0x23,0x11,0x87,0x42,0x98,0xba,0xdc};lightingObserve(0,0x273,8,d,3,now);}
 void armHigh(){rawStalk(0,0);for(uint8_t i=0;i<3;i++){now+=100;rawStalk(1,2*i+1);if(i<2){now+=100;rawStalk(0,2*i+2);}}}
 static void runWorkerUntilIdle(){try{lightingTask(nullptr);assert(false);}catch(const LightingTaskStopped&){} }
+static unsigned waitPhase=0;
 static void disableAfterActiveWait(uint32_t timeout){
- assert(timeout==5);assert(lightingSettingsSave(false,0));workerWaitHook=nullptr;
+ if(waitPhase++==0){assert(timeout==5);assert(lightingSettingsSave(false,0));}
+ else{assert(timeout==portMAX_DELAY);throw LightingTaskStopped{};}
+}
+static void activateAtIdleBoundary(uint32_t timeout){
+ if(waitPhase==0){assert(timeout==portMAX_DELAY);++waitPhase;assert(lightingSettingsSave(true,0));assert(pendingNotifications>0);}
+ else if(waitPhase==1){assert(timeout==5);++waitPhase;assert(lightingSettingsSave(false,0));}
+ else{assert(timeout==portMAX_DELAY);throw LightingTaskStopped{};}
 }
 int main(){
  // Permission alone never forces a beam. Body bus only; push toggles inside AP.
@@ -184,31 +196,31 @@ int main(){
  uint8_t templateBrake[8]={0,0,2,81,0,0,0,0};
  lightingObservePhysical(1,0x39d,5,templateBrake,3,now);assert(!lightingState.brakeSeen[1]);
  lightingObservePhysical(0,0x39d,5,templateBrake,3,now);assert(lightingState.brakeSeen[1]);
- createOk=false;server.args={{"rearFogStrobe","1"}};httpLightingUpdate();assert(server.status==503);
+ lightingTaskReady=false;server.args={{"rearFogStrobe","1"}};httpLightingUpdate();assert(server.status==503);
  // Persistence failures do not change the live permission snapshot.
  reset();lightingSettingsSave(false,0);writeOk=false;assert(!lightingSettingsSave(true,2,true,true));assert(!lightingPermission&&lightingBrakeMode==0&&!lightingHighStrobePermission&&!lightingRearFogPermission);writeOk=true;
- // OFF at boot never allocates a task or uses the TX barrier.
- reset();savedConfig=0x100u;lightingSettingsLoad();assert(lightingStartSavedSettings());
- for(unsigned i=0;i<100;++i)lightingService();
- assert(workerCreates==0&&!lightingWorkerHandle&&barrierTakes==0&&sent.empty());
- // Each activation owns one task. All OFF releases it, and reactivation recreates it.
+ // Fully OFF: no periodic task wake and no shared CAN TX barrier acquisition.
+ reset();for(unsigned i=0;i<100;++i){now+=5;lightingService();}
+ assert(barrierTakes==0&&sent.empty());runWorkerUntilIdle();
+ assert(workerWaits==std::vector<uint32_t>({portMAX_DELAY}));
+ // Each permission independently keeps the original 5 ms active cadence.
  for(unsigned option=0;option<5;++option){
   reset();assert(lightingSettingsSave(option==0,option==1?1:option==2?2:0,option==3,option==4));
-  assert(workerCreates==1&&lightingWorkerHandle);
-  workerWaitHook=disableAfterActiveWait;runWorkerUntilIdle();
-  assert(workerWaits==std::vector<uint32_t>({5})&&workerDeletes==1&&!lightingWorkerHandle);
-  assert(lightingSettingsSave(true,0)&&workerCreates==2);
+  waitPhase=0;workerWaitHook=disableAfterActiveWait;runWorkerUntilIdle();
+  assert(workerWaits==std::vector<uint32_t>({5,portMAX_DELAY}));
  }
- // A failed save releases the task created for the uncommitted activation.
- reset();writeOk=false;
- assert(!lightingSettingsSave(true,0)&&!lightingPermission&&workerCreates==1);
- runWorkerUntilIdle();assert(workerDeletes==1&&!lightingWorkerHandle&&workerWaits.empty());
- // Persisted ON starts once. Repeated ON updates reuse the worker.
- reset();savedConfig=0x101u;lightingSettingsLoad();assert(lightingPermission&&!lightingWorkerHandle);
- assert(lightingStartSavedSettings()&&lightingWorkerHandle&&workerCreates==1);
- assert(lightingSettingsSave(true,1)&&workerCreates==1);
- workerWaitHook=disableAfterActiveWait;runWorkerUntilIdle();
- assert(workerWaits==std::vector<uint32_t>({5})&&!lightingWorkerHandle);
+ // Activation racing with the idle wait is retained as a notification.
+ reset();waitPhase=0;workerWaitHook=activateAtIdleBoundary;runWorkerUntilIdle();
+ assert(workerWaits==std::vector<uint32_t>({portMAX_DELAY,5,portMAX_DELAY}));
+ assert(notificationCount==2&&!lightingWorkerHasWork());
+ // Failed save cannot change permission or wake a sleeping worker.
+ reset();lightingWorkerHandle=currentWorker;writeOk=false;
+ assert(!lightingSettingsSave(true,0)&&!lightingPermission&&notificationCount==0);
+ writeOk=true;runWorkerUntilIdle();assert(workerWaits==std::vector<uint32_t>({portMAX_DELAY}));
+ // Persisted enabled settings are observed when the worker first starts.
+ reset();savedConfig=0x101u;lightingSettingsLoad();assert(lightingPermission);
+ waitPhase=0;workerWaitHook=disableAfterActiveWait;runWorkerUntilIdle();
+ assert(workerWaits==std::vector<uint32_t>({5,portMAX_DELAY}));
  // OFF still releases a previously asserted strobe level before sleeping.
  reset();assert(lightingSettingsSave(false,0,true,false));armHigh();lightingService();
  assert(lightingState.strobe.highLevel);assert(lightingSettingsSave(false,0));
@@ -222,6 +234,6 @@ int main(){
   const auto before=barrierTakes;lightingService();assert(!lightingWorkerHasWork());
   assert(barrierTakes==before&&!lightingState.dynSent);
  }
- puts("PASS Lighting idle worker: OFF releases task, ON creates task, all permissions, save failure, persisted ON and bounded final release");
+ puts("PASS Lighting idle worker: OFF blocks indefinitely, ON wakes without races, all permissions, save failure, persisted ON and bounded final release");
 
 }

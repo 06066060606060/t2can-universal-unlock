@@ -53,11 +53,11 @@ struct LightingRuntime {
 };
 static portMUX_TYPE lightingSettingsMux=portMUX_INITIALIZER_UNLOCKED;
 static LightingRuntime lightingState;
+static bool lightingTaskReady=false;
 static bool lightingPermission=false;
 static uint8_t lightingBrakeMode=0;
 static uint32_t lightingTxOk=0,lightingTxFail=0;
 static TaskHandle_t lightingWorkerHandle=nullptr;
-static bool lightingWorkerStarting=false;
 static bool lightingCleanupArmed=false;
 static uint32_t lightingCleanupMs=0;
 static constexpr uint32_t LIGHTING_OFF_CLEANUP_MS=1000u;
@@ -79,33 +79,10 @@ static bool lightingWorkerHasWork(){
   }
   portEXIT_CRITICAL(&lightingSettingsMux);return work;
 }
-static void lightingTask(void *);
-
-// Keep the worker alive until the caller commits or abandons the settings.
-static bool lightingReserveWorker() {
-  portENTER_CRITICAL(&lightingSettingsMux);
-  lightingWorkerStarting = true;
-  const bool alreadyRunning = lightingWorkerHandle != nullptr;
-  portEXIT_CRITICAL(&lightingSettingsMux);
-  if (alreadyRunning) return true;
-
-  TaskHandle_t handle = nullptr;
-  const bool created = xTaskCreatePinnedToCore(lightingTask, "lighting", 4096,
-                                              nullptr, 1, &handle, 0) == pdPASS;
-  portENTER_CRITICAL(&lightingSettingsMux);
-  lightingWorkerHandle = handle;
-  if (!created) lightingWorkerStarting = false;
-  portEXIT_CRITICAL(&lightingSettingsMux);
-  return created;
-}
-
-static bool lightingStartSavedSettings() {
-  if (!lightingBodyBus() || !lightingWorkerHasWork()) return true;
-  if (!lightingReserveWorker()) return false;
-  portENTER_CRITICAL(&lightingSettingsMux);
-  lightingWorkerStarting = false;
-  portEXIT_CRITICAL(&lightingSettingsMux);
-  return true;
+static void lightingWakeWorker(){
+  portENTER_CRITICAL(&lightingSettingsMux);const TaskHandle_t worker=lightingWorkerHandle;portEXIT_CRITICAL(&lightingSettingsMux);
+  // A notification is retained if activation races with entering the idle wait.
+  if(worker)xTaskNotifyGive(worker);
 }
 
 static bool lightingApSnapshot(uint32_t now) {
@@ -122,26 +99,16 @@ static void lightingSettingsLoad(){
   if(p.begin("features",true)){raw=p.getUInt("lighting",0);p.end();}
   portENTER_CRITICAL(&lightingSettingsMux);
   if((raw&~0x11fu)==0u&&(raw&0x100u)&&((raw>>1)&3u)<=2u){lightingPermission=(raw&1u)!=0;lightingBrakeMode=(raw>>1)&3u;lightingHighStrobePermission=(raw&8u)!=0;lightingRearFogPermission=(raw&16u)!=0;}
-  portEXIT_CRITICAL(&lightingSettingsMux);
+  portEXIT_CRITICAL(&lightingSettingsMux);lightingWakeWorker();
 }
 static bool lightingSettingsSave(bool permission,uint8_t brakeMode,bool highStrobe=false,bool rearFog=false){
   if(brakeMode>2u||!canTxBarrierMutex||xSemaphoreTake(canTxBarrierMutex,pdMS_TO_TICKS(100))!=pdTRUE)return false;
-  const bool enable = permission || brakeMode != 0u || highStrobe || rearFog;
-  if (enable && !lightingReserveWorker()) {
-    xSemaphoreGive(canTxBarrierMutex);
-    return false;
-  }
-
   Preferences p;bool saved=false;
   if(p.begin("features",false)){const uint32_t value=0x100u|(permission?1u:0u)|(uint32_t(brakeMode)<<1)|(highStrobe?8u:0u)|(rearFog?16u:0u);saved=p.putUInt("lighting",value)==sizeof(uint32_t)&&p.getUInt("lighting",0)==value;p.end();}
-  portENTER_CRITICAL(&lightingSettingsMux);
-  if(saved){if(permission!=lightingPermission||!permission){lightingState.run={};lightingState.train={};}if(brakeMode!=lightingBrakeMode)lightingDynHighResetPure(lightingState.dynamic);lightingStrobeConfigure(lightingState.strobe,highStrobe,rearFog);lightingHighStrobePermission=highStrobe;lightingRearFogPermission=rearFog;lightingPermission=permission;lightingBrakeMode=brakeMode;
+  if(saved){portENTER_CRITICAL(&lightingSettingsMux);if(permission!=lightingPermission||!permission){lightingState.run={};lightingState.train={};}if(brakeMode!=lightingBrakeMode)lightingDynHighResetPure(lightingState.dynamic);lightingStrobeConfigure(lightingState.strobe,highStrobe,rearFog);lightingHighStrobePermission=highStrobe;lightingRearFogPermission=rearFog;lightingPermission=permission;lightingBrakeMode=brakeMode;
     lightingCleanupArmed=!lightingEnabledLocked()&&lightingCleanupPendingLocked();lightingCleanupMs=(uint32_t)millis();
-  }
-  lightingWorkerStarting = false;
-  portEXIT_CRITICAL(&lightingSettingsMux);
-  xSemaphoreGive(canTxBarrierMutex);
-  return saved;
+    portEXIT_CRITICAL(&lightingSettingsMux);}
+  xSemaphoreGive(canTxBarrierMutex);if(saved)lightingWakeWorker();return saved;
 }
 static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *data,uint32_t epoch,uint32_t ms){
   if(!lightingBodyBus()||!data||dlc>8u||id>0x7ffu||epoch==0u)return;
@@ -247,25 +214,19 @@ static void lightingService(){
   }
   xSemaphoreGive(canTxBarrierMutex);
 }
-static void lightingTask(void *) {
-  for (;;) {
-    if (lightingWorkerHasWork()) {
-      lightingService();
-    } else {
-      portENTER_CRITICAL(&lightingSettingsMux);
-      // Recheck under the same lock as settings publication and task creation.
-      const bool finished = !lightingWorkerStarting && !lightingEnabledLocked() &&
-                            !lightingCleanupArmed;
-      if (finished) lightingWorkerHandle = nullptr;
-      portEXIT_CRITICAL(&lightingSettingsMux);
-      if (finished) {
-        vTaskDelete(nullptr);
-        return;
-      }
+static void lightingTask(void*){
+  portENTER_CRITICAL(&lightingSettingsMux);lightingWorkerHandle=xTaskGetCurrentTaskHandle();portEXIT_CRITICAL(&lightingSettingsMux);
+  for(;;){
+    if(!lightingWorkerHasWork()){
+      (void)ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+      continue;
     }
-    vTaskDelay(pdMS_TO_TICKS(5));
+    lightingService();
+    // Keep the original 5ms cadence only while enabled or finishing a release.
+    (void)ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(5));
   }
 }
+
 
 // Physical bus 0 = MCP CAN A, 1 = TWAI CAN B. BODY and CHASSIS swap on YL.
 static void lightingObservePhysical(uint8_t physical,uint32_t id,uint8_t dlc,const uint8_t *data,uint32_t epoch,uint32_t ms){

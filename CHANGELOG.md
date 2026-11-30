@@ -1,3 +1,5 @@
+# T2CAN Universal v3.30.5
+- Fix lighting reboot error
 # T2CAN Universal v3.30.4
 - Fix TSL9 mode scroll always up.
 - Correct TW text length.
