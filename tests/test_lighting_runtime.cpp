@@ -77,6 +77,21 @@ void rawStalk(uint8_t dir,uint8_t counter){uint8_t d[4]={0,uint8_t(0xc0u|(dir<<4
 void scroll(bool held,uint8_t mux=1,uint8_t bus=0){uint8_t d[8]={mux,uint8_t(held?0x20:0),uint8_t(held?0x3f:0),0,0,0,0,0x80};lightingObserve(bus,0x3c2,8,d,3,now);}
 void fogTemplate(){uint8_t d[8]={0x54,0x23,0x11,0x87,0x42,0x98,0xba,0xdc};lightingObserve(0,0x273,8,d,3,now);}
 void armHigh(){rawStalk(0,0);for(uint8_t i=0;i<3;i++){now+=100;rawStalk(1,2*i+1);if(i<2){now+=100;rawStalk(0,2*i+2);}}}
+// SCCM at 10 Hz holding `dir`, worker every 5 ms; returns flashes started.
+// Every strobe frame must leave the SCCM's next three counters alone.
+static uint8_t sccmCounter=6;
+static int strobeDrive(uint32_t ms,uint8_t dir){
+ int flashes=0;
+ for(uint32_t t=1;t<=ms;t++){
+  now++;if(now%100==0){rawStalk(dir,sccmCounter);sccmCounter=(sccmCounter+1)&15;}
+  if(now%5)continue;
+  const size_t before=sent.size();const bool was=lightingState.strobe.highSent&&lightingState.strobe.highLevel;lightingService();
+  if(sent.size()==before)continue;
+  const auto &f=sent.back();assert(f.can_id==0x249&&(((f.data[1]&15)-sccmCounter)&15)>=3);
+  if((f.data[1]&0x30)==0x10&&!was)flashes++;
+ }
+ return flashes;
+}
 static void runWorkerUntilIdle(){try{lightingTask(nullptr);assert(false);}catch(const LightingTaskStopped&){} }
 static unsigned waitPhase=0;
 static void disableAfterActiveWait(uint32_t timeout){
@@ -172,6 +187,29 @@ int main(){
  server.args={{"rearFogStrobe","0"}};httpLightingUpdate();assert(server.status==200&&!lightingRearFogPermission&&lightingHighStrobePermission);
  activeTurnSignalVariant=2;server.args={{"highBeamStrobe","1"}};httpLightingUpdate();assert(server.status==409);
  server.args={{"highBeamStrobe","0"}};httpLightingUpdate();assert(server.status==200&&!lightingHighStrobePermission);
+ // 10 Hz SCCM frames with a free-running counter keep the train alive (it
+ // used to stop after six flashes); TX never takes the SCCM's next counters.
+ reset();lightingSettingsSave(false,0,true,false);armHigh();sccmCounter=6;
+ assert(strobeDrive(3000,0)>=20&&lightingState.strobe.high.armed);
+ // Our own frames echoed back never cancel the train or refresh the template.
+ {const uint32_t seen=lightingState.stalk.ms;for(int i=0;i<40;i++){now++;auto own=sent.back();lightingObserve(0,0x249,4,own.data,3,now);}
+  assert(lightingState.stalk.ms==seen&&lightingState.strobe.high.armed);}
+ strobeDrive(500,0);assert(lightingState.strobe.high.armed);
+ // A genuine PULL on the SCCM's next counter stops the train even when its
+ // bytes equal a strobe frame still inside the echo window.
+ {reset();lightingSettingsSave(false,0,true,false);armHigh();sccmCounter=6;strobeDrive(1000,0);
+  uint8_t pull[4]={0,uint8_t(0xd0u|sccmCounter),0xb0,0x31};pull[0]=leftStalkChecksumPure(pull,sccmCounter);
+  auto &e=lightingState.strobe;memcpy(e.echo[e.echoNext],pull,4);e.echoMs[e.echoNext]=now;e.echoNext=(e.echoNext+1)%8;if(e.echoCount<8)e.echoCount++;
+  now++;lightingObserve(0,0x249,4,pull,3,now);assert(!lightingState.strobe.high.armed);}
+ reset();lightingSettingsSave(false,0,true,false);armHigh();sccmCounter=6;strobeDrive(1500,0);
+ // A single genuine pull stops it, and an immediate triple pull re-arms it.
+ strobeDrive(200,1);assert(!lightingState.strobe.high.armed);strobeDrive(300,0);
+ for(int i=0;i<3;i++){strobeDrive(100,1);strobeDrive(200,0);}
+ assert(lightingState.strobe.high.armed&&strobeDrive(1500,0)>=10);
+ // A silent stalk pauses TX after 300 ms and stops the train after 1 s.
+ {const uint32_t quiet=now;size_t before=sent.size();uint32_t lastTx=0;
+  for(uint32_t t=0;t<1200;t+=5){now+=5;lightingService();if(sent.size()!=before){before=sent.size();lastTx=now;}}
+  assert(lastTx<=quiet+305&&!lightingState.strobe.high.armed);}
 
 
  // T2CAN physical routing: Body+Chassis -> A; YL -> B. No S/X or Party+Chassis TX.
