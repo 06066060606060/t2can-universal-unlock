@@ -128,7 +128,11 @@ static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *d
       auto &t=id==0x249u?s.stalk:s.body;
       const bool stalk=id==0x249u;
       const bool ownStrobe=stalk&&lightingStrobeEcho249(s.strobe,data,ms);
-      const bool echo=ownStrobe||((!stalk||!lightingStrobeOwns249(s.strobe))&&t.sent&&uint32_t(ms-t.sentMs)<(stalk?700u:200u)&&
+      // A released 0x249 we sent carries no command and is byte-for-byte the
+      // car's idle; suppressing look-alikes for 700 ms hid every stalk release
+      // after a strobe stop, so the next pull was never seen as an edge.
+      const bool idleSent=stalk&&((t.last[1]>>4)&3u)==0u;
+      const bool echo=ownStrobe||((!stalk||!lightingStrobeOwns249(s.strobe))&&!idleSent&&t.sent&&uint32_t(ms-t.sentMs)<(stalk?700u:200u)&&
         (stalk?((data[1]&0xf0u)==(t.last[1]&0xf0u)&&memcmp(data+2,t.last+2,2)==0):memcmp(data,t.last,6)==0));
       const bool checksum=stalk?data[0]==leftStalkChecksumPure(data,data[1]&15u):data[7]==teslaAdditiveChecksumPure(0x3e9u,data);
       if(!echo&&checksum){
