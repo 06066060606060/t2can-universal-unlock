@@ -112,6 +112,7 @@ static void invalidateCanTxStateInternal(uint8_t invalidatedBusMask) {
   continuousApResetForEpoch(barrierLocked ? canTxBarrierState.epoch : 0u);
   driverWindowLabResetRuntimeUnderTxBarrier();
   preheatRuntimeResetUnderTxBarrier();
+  summonRangeResetLocked();
 
   // These transient feature requests are inexpensive to restart and are cleared
   // at either controller recovery so they cannot cross a changed CAN epoch.
@@ -660,6 +661,7 @@ static void canTaskTwai(void* arg) {
       // Only standard 11-bit DATA frames may reach Tesla decoders or TX paths.
       if (!canUsbPassive() && !f.extd && !f.rtr) {
         canTxMarkFresh(CAN_TX_FRESH_VH);
+        summonRangeObserve(f, stockRxMs);
         bootCaptureObserveVhFrame(f.identifier, f.data_length_code);
         researchCaptureObserveVh((uint16_t)f.identifier, f.data_length_code, f.data);
         driverMonitorCaptureObserve(DRIVER_MONITOR_BUS_B, (uint16_t)f.identifier, f.data_length_code, f.data);
@@ -768,6 +770,7 @@ static void canTaskTwai(void* arg) {
     driverWindowLabServiceTick();
     preheatRuntimeTick();
     if (!activeProfileIsModelS2017()) r79TransportTick();
+    summonRangeTick();
     // R79 immediate/retry/periodic work always gets first access to the CAN-B
     // TX queue. TSL9 input assistance is intentionally lower priority.
     continuousApService(ContApRoute::ChassisB);

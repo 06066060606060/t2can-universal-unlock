@@ -4261,6 +4261,35 @@ static void httpPreheatSet() {
   server.send(200, "application/json", preheatStatsToJson());
 }
 
+static String summonRangeStatsToJson() {
+  SummonRangeRuntime snapshot;
+  portENTER_CRITICAL(&summonRangeMux);
+  snapshot = summonRange;
+  portEXIT_CRITICAL(&summonRangeMux);
+  const uint32_t now = (uint32_t)millis();
+  String json;
+  JsonWriterArduino jw(json);
+  jw.boolean("supported", summonRangeSupported());
+  jw.boolean("enabled", snapshot.enabled);
+  jw.u32("carAgeMs", snapshot.carValid ? (uint32_t)(now - snapshot.carMs) : 999999u);
+  jw.u32("stockAgeMs", snapshot.stockValid ? (uint32_t)(now - snapshot.stockMs) : 999999u);
+  jw.u32("rxCar", snapshot.rxCar); jw.u32("rxStock", snapshot.rxStock);
+  jw.u32("txOk", snapshot.txOk); jw.u32("txFail", snapshot.txFail);
+  jw.u32("rxEchoOk", snapshot.rxEchoOk); jw.u32("backupOk", snapshot.backupOk);
+  jw.finish(); return json;
+}
+static void httpSummonRangeStats() { server.send(200, "application/json", summonRangeStatsToJson()); }
+static void httpSummonRangeUpdate() {
+  bool enabled = false;
+  if (!httpBoolArg("enabled", enabled)) {
+    server.send(400, "application/json", "{\"error\":\"invalid enabled\"}"); return;
+  }
+  if (!summonRangeSetEnabled(enabled)) {
+    server.send(409, "application/json", "{\"error\":\"unsupported profile or CAN unavailable\"}"); return;
+  }
+  server.send(200, "application/json", summonRangeStatsToJson());
+}
+
 static String fsdLabStatsToJson() {
   FsdLabSignal signals[2];
   portENTER_CRITICAL(&fsdLabMux);
@@ -5951,6 +5980,8 @@ static void webTask(void *arg) {
     server.on("/api/lab/country/stats", HTTP_GET, httpCountryOverrideStats);
     server.on("/api/lab/country/update", HTTP_POST, httpCountryOverrideUpdate);
     server.on("/api/researchcapture/stats", HTTP_GET, httpResearchCaptureStats);
+    server.on("/api/summon-range/stats", HTTP_GET, httpSummonRangeStats);
+    server.on("/api/summon-range/update", HTTP_POST, httpSummonRangeUpdate);
     server.on("/api/researchcapture/start", HTTP_POST, httpResearchCaptureStart);
     server.on("/api/researchcapture/labels", HTTP_POST, httpResearchCaptureLabels);
     server.on("/api/researchcapture/config", HTTP_POST, httpResearchCaptureConfig);

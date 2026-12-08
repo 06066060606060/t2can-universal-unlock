@@ -1,0 +1,9 @@
+# Local Arduino / ESP32 toolchain and build output
+.arduino/
+.tools/
+dist/
+
+# Common local junk
+.DS_Store
+__pycache__/
+*.pyc
