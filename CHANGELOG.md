@@ -1,4 +1,5 @@
 # T2CAN Universal v3.30.3
+- Wi-Fi Slow Start (start the access point after a delay; CAN / BLE unaffected) and Hide Wi-Fi Name after a delay. Both OFF by default; setup mode always starts visible and immediately.
 - Restore TLSSC for Model YL
 - Added Chinese Language variant
 # T2CAN Universal v3.30.2
