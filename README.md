@@ -222,6 +222,18 @@ Default access point:
 
 SSID and password can be changed from the dashboard. Applying a Wi-Fi change restarts only the access point; CAN, BLE, and the MCU continue running.
 
+**Wi-Fi timing** (Settings → Wireless → WI-FI TIMING, both OFF by default):
+
+| Option | Range | What it does |
+|---|---|---|
+| Wi-Fi Slow Start | 0–600 s (default 30) | Starts the access point this long after boot. CAN, BLE and every other feature start normally; only the Wi-Fi radio waits. |
+| Hide Wi-Fi Name | 0–3600 s (default 300) | Stops broadcasting the SSID once the access point has been on this long. Phones that already saved the network still connect. Hiding restarts the access point once. |
+
+- Profile setup mode (and the NVS error fallback) always starts the access point immediately and never hides it, so the device stays recoverable.
+- Settings are stored with the SSID / password in the `wifiap` NVS namespace and survive **Reset Feature Settings**.
+- During the start delay a phone may still list the network from an earlier scan; joining works once the access point is on.
+- API: `GET /api/wifi/timing`, `POST /api/wifi/timing?slowStartEnabled=0|1&startDelayS=0-600&hideEnabled=0|1&hideDelayS=0-3600` (any subset).
+
 ### ♻️ Reset options
 
 | Action | What it clears | What it preserves |

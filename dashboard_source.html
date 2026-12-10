@@ -971,6 +971,9 @@ body.t2-2027 .panel{scroll-padding-bottom:calc(100px + env(safe-area-inset-botto
 <div class="detailSectionLabel">WI-FI ACCESS POINT</div>
 <section class="card"><div class="fieldgrid"><div class="field full"><label>WI-FI NAME (SSID)</label><input autocomplete="off" id="wifiSsid" maxlength="32" placeholder="T2CAN-XXXX" type="text"/></div><div class="field full"><label>NEW PASSWORD · LEAVE BLANK TO KEEP CURRENT</label><div style="display:flex;align-items:center;gap:8px"><input autocomplete="new-password" id="wifiPassword" maxlength="63" minlength="8" placeholder="Leave blank to keep current password" style="min-width:0;flex:1" type="password"/><button class="textbtn" id="wifiPasswordToggle" style="flex:0 0 auto;padding:5px" type="button">Show</button></div></div></div><div class="controlgrid"><button class="btn primary" id="wifiApply" style="grid-column:1/-1">Apply Wi-Fi Settings</button></div></section>
 <div class="softNote" id="wifiPasswordHint">Wi-Fi settings are saved in NVS and preserved by Reset Feature Settings. Applying a change restarts only the access point, not CAN, BLE or the MCU. Reconnect to the new Wi-Fi if iPhone Auto-Join is disabled; the dashboard will resume automatically.</div>
+<div class="detailSectionLabel">WI-FI TIMING</div>
+<section class="card" id="wifiTimingCard"><div class="settingToggleRow"><div><div class="listkey">Wi-Fi Slow Start</div><div class="listdesc">Start the access point after a delay. CAN and every other feature start normally.</div></div><label class="toggle"><input id="wifiSlowToggle" type="checkbox"/><span class="track"></span></label></div><div class="settingToggleRow"><div><div class="listkey">Hide Wi-Fi Name</div><div class="listdesc" id="wifiHideDesc">Hide the SSID after the access point has been on for the set time.</div></div><label class="toggle"><input id="wifiHideToggle" type="checkbox"/><span class="track"></span></label></div><div class="fieldgrid"><div class="field"><label>START DELAY (s)</label><input id="wifiStartDelay" inputmode="numeric" max="600" min="0" step="1" type="number"/></div><div class="field"><label>HIDE AFTER (s)</label><input id="wifiHideDelay" inputmode="numeric" max="3600" min="0" step="1" type="number"/></div></div><div class="controlgrid"><button class="btn primary" id="wifiTimingApply" style="grid-column:1/-1">Save Wi-Fi Timing</button></div></section>
+<div class="softNote" id="wifiTimingNote">A hidden network stays reachable from phones that already saved it. Profile setup mode always starts the access point immediately and never hides it. Hiding restarts the access point once. During the start delay a phone may still list the network from an earlier scan; joining works once the access point is on.</div>
 <div class="detailSectionLabel">BLUETOOTH DATA</div>
 <section class="card"><div class="detailRow clickable destructiveRow" id="s3ResetAll"><div><div class="detailLeft">Reset Bluetooth Data</div><div class="detailSub">Remove all S3XY devices, action mappings, BLE bonds and cached discovery data, then restart T-2CAN.</div></div><span class="chev">›</span></div></section>
 <div class="softNote">Bluetooth Master and Global Auto Connect settings are preserved. Bluetooth must be ON to fully remove the controller's BLE bond database.</div>
@@ -2060,7 +2063,7 @@ setInterval(()=>{
   if(preheatSaved&&preheatSaved.packSeen===true)renderPreheatBms(preheatSaved);
 },3000);
 
-const pollLast={preheat:0,serviceMode:0,fsdLab:0,driverMonitoringRecovery:0,isaSuppressionRecovery:0,nag:0,blink:0,sum:0,sys:0,s3:0,ulc:0,autoLc:0,country:0,r79:0,humanLab:0,pedalMap:0,homeSnap:0,settingsSnap:0,heartbeat:0};
+const pollLast={preheat:0,wifiTiming:0,serviceMode:0,fsdLab:0,driverMonitoringRecovery:0,isaSuppressionRecovery:0,nag:0,blink:0,sum:0,sys:0,s3:0,ulc:0,autoLc:0,country:0,r79:0,humanLab:0,pedalMap:0,homeSnap:0,settingsSnap:0,heartbeat:0};
 function activePanelId(){return document.querySelector('.panel.show')?.id||''}
 function pollDue(k,ms,fn,now,force=false){if(force||now-pollLast[k]>=ms){pollLast[k]=now;fn()}}
 function pollTick(force=false){
@@ -2072,7 +2075,7 @@ function pollTick(force=false){
     else if(p==='panelR79')pollDue('r79',800,fetchR79,now,force);
     else if(p==='panelTlssc')pollDue('sum',1200,fetchSum,now,force);
     else if(p==='panelDiag'){pollDue('sys',1600,fetchSys,now,force);pollDue('s3',1500,fetchS3,now,force)}
-    else if(p==='panelWireless')pollDue('s3',1000,fetchS3,now,force);
+    else if(p==='panelWireless'){pollDue('s3',1000,fetchS3,now,force);pollDue('wifiTiming',3000,()=>window.fetchWifiTiming?.(),now,force)}
     else if(p==='panelDevice'||p==='panelDeviceDiag'||p==='panelPair')pollDue('s3',800,fetchS3,now,force);
     else if(p==='panelOta'||p==='panelAbout')pollDue('sys',2500,fetchSys,now,force);
     else if(p==='panelServiceModeSettings')pollDue('serviceMode',1500,fetchServiceMode,now,force);
@@ -2312,6 +2315,20 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
     if(otaJustUpdated)history.replaceState(null,'',location.pathname);
   }
   boot();
+})();</script>
+<script>(()=>{
+// Wi-Fi timing card (Wireless panel): /api/wifi/timing.
+const T={"hideD": "Hide the SSID after the access point has been on for the set time.", "on": "ON"},$w=id=>document.getElementById(id);
+const setChk=(id,v)=>{const e=$w(id);if(e&&!e.dataset.busy)e.checked=!!v};
+const setVal=(id,v)=>{const e=$w(id);if(e&&document.activeElement!==e&&!e.dataset.dirty)e.value=String(v)};
+function render(d){if(!d||d.ok===false)return;setChk('wifiSlowToggle',d.slowStartEnabled);setChk('wifiHideToggle',d.hideEnabled);setVal('wifiStartDelay',d.startDelayS);setVal('wifiHideDelay',d.hideDelayS);const hd=$w('wifiHideDesc');if(hd)hd.textContent=T.hideD+(d.hiddenNow?' · '+T.on:'')}
+async function fetchWifiTiming(){try{render(await jget('/api/wifi/timing'))}catch(e){}}
+window.fetchWifiTiming=fetchWifiTiming;
+async function save(params,el){if(el)el.dataset.busy='1';try{const d=await featurePostJson('/api/wifi/timing?'+new URLSearchParams(params));if(el)delete el.dataset.busy;if('startDelayS'in params)['wifiStartDelay','wifiHideDelay'].forEach(i=>{const e=$w(i);if(e)delete e.dataset.dirty});render(d)}catch(e){if(el){delete el.dataset.busy;if(el.type==='checkbox')el.checked=!el.checked}fetchWifiTiming()}}
+['wifiStartDelay','wifiHideDelay'].forEach(i=>{const e=$w(i);if(e)e.oninput=()=>{e.dataset.dirty='1'}});
+const ws=$w('wifiSlowToggle');if(ws)ws.onchange=()=>save({slowStartEnabled:ws.checked?1:0},ws);
+const wh=$w('wifiHideToggle');if(wh)wh.onchange=()=>save({hideEnabled:wh.checked?1:0},wh);
+const ap=$w('wifiTimingApply');if(ap)ap.onclick=()=>{const a=Number($w('wifiStartDelay')?.value),b=Number($w('wifiHideDelay')?.value);if(!Number.isInteger(a)||a<0||a>600||!Number.isInteger(b)||b<0||b>3600)return;save({slowStartEnabled:$w('wifiSlowToggle')?.checked?1:0,startDelayS:a,hideEnabled:$w('wifiHideToggle')?.checked?1:0,hideDelayS:b})};
 })();</script>
 <script>(()=>{
   const q=id=>document.getElementById(id),sheet=q('selectSheet'),back=q('selectSheetBack'),list=q('selectSheetList');

@@ -971,6 +971,9 @@ body.t2-2027 .panel{scroll-padding-bottom:calc(100px + env(safe-area-inset-botto
 <div class="detailSectionLabel">WI-FI 接入点</div>
 <section class="card"><div class="fieldgrid"><div class="field full"><label>WI-FI 名称（SSID）</label><input autocomplete="off" id="wifiSsid" maxlength="32" placeholder="T2CAN-XXXX" type="text"/></div><div class="field full"><label>新密码 · 留空以保留当前密码</label><div style="display:flex;align-items:center;gap:8px"><input autocomplete="new-password" id="wifiPassword" maxlength="63" minlength="8" placeholder="留空以保留当前密码" style="min-width:0;flex:1" type="password"/><button class="textbtn" id="wifiPasswordToggle" style="flex:0 0 auto;padding:5px" type="button">显示</button></div></div></div><div class="controlgrid"><button class="btn primary" id="wifiApply" style="grid-column:1/-1">应用 Wi-Fi 设置</button></div></section>
 <div class="softNote" id="wifiPasswordHint">Wi-Fi 设置保存在 NVS 中，重置功能设置时会保留。应用更改只会重启接入点，不会重启 CAN、BLE 或 MCU。如果 iPhone 未启用自动加入，请重新连接新的 Wi-Fi；仪表盘会自动恢复。</div>
+<div class="detailSectionLabel">WI-FI 时序</div>
+<section class="card" id="wifiTimingCard"><div class="settingToggleRow"><div><div class="listkey">Wi-Fi 延迟启动</div><div class="listdesc">延迟启动接入点。CAN 和其他功能照常启动。</div></div><label class="toggle"><input id="wifiSlowToggle" type="checkbox"/><span class="track"></span></label></div><div class="settingToggleRow"><div><div class="listkey">隐藏 Wi-Fi 名称</div><div class="listdesc" id="wifiHideDesc">接入点开启达到设定时间后隐藏 SSID。</div></div><label class="toggle"><input id="wifiHideToggle" type="checkbox"/><span class="track"></span></label></div><div class="fieldgrid"><div class="field"><label>启动延迟 (s)</label><input id="wifiStartDelay" inputmode="numeric" max="600" min="0" step="1" type="number"/></div><div class="field"><label>隐藏延迟 (s)</label><input id="wifiHideDelay" inputmode="numeric" max="3600" min="0" step="1" type="number"/></div></div><div class="controlgrid"><button class="btn primary" id="wifiTimingApply" style="grid-column:1/-1">保存 Wi-Fi 时序</button></div></section>
+<div class="softNote" id="wifiTimingNote">已保存该网络的手机仍可连接隐藏网络。车辆配置设置模式始终立即启动接入点且不会隐藏。隐藏时接入点会重启一次。启动延迟期间，手机可能仍显示之前扫描到的网络；接入点开启后即可连接。</div>
 <div class="detailSectionLabel">蓝牙数据</div>
 <section class="card"><div class="detailRow clickable destructiveRow" id="s3ResetAll"><div><div class="detailLeft">重置蓝牙数据</div><div class="detailSub">移除所有 S3XY 设备、动作映射、BLE 绑定及已缓存的发现数据，然后重启 T-2CAN。</div></div><span class="chev">›</span></div></section>
 <div class="softNote">蓝牙总开关和全局自动连接设置会保留。要彻底移除控制器中的 BLE 配对数据库，必须先开启蓝牙。</div>
@@ -2068,7 +2071,7 @@ setInterval(()=>{
   if(preheatSaved&&preheatSaved.packSeen===true)renderPreheatBms(preheatSaved);
 },3000);
 
-const pollLast={preheat:0,serviceMode:0,fsdLab:0,driverMonitoringRecovery:0,isaSuppressionRecovery:0,nag:0,blink:0,sum:0,sys:0,s3:0,ulc:0,autoLc:0,country:0,r79:0,humanLab:0,pedalMap:0,homeSnap:0,settingsSnap:0,heartbeat:0};
+const pollLast={preheat:0,wifiTiming:0,serviceMode:0,fsdLab:0,driverMonitoringRecovery:0,isaSuppressionRecovery:0,nag:0,blink:0,sum:0,sys:0,s3:0,ulc:0,autoLc:0,country:0,r79:0,humanLab:0,pedalMap:0,homeSnap:0,settingsSnap:0,heartbeat:0};
 function activePanelId(){return document.querySelector('.panel.show')?.id||''}
 function pollDue(k,ms,fn,now,force=false){if(force||now-pollLast[k]>=ms){pollLast[k]=now;fn()}}
 function pollTick(force=false){
@@ -2080,7 +2083,7 @@ function pollTick(force=false){
     else if(p==='panelR79')pollDue('r79',800,fetchR79,now,force);
     else if(p==='panelTlssc')pollDue('sum',1200,fetchSum,now,force);
     else if(p==='panelDiag'){pollDue('sys',1600,fetchSys,now,force);pollDue('s3',1500,fetchS3,now,force)}
-    else if(p==='panelWireless')pollDue('s3',1000,fetchS3,now,force);
+    else if(p==='panelWireless'){pollDue('s3',1000,fetchS3,now,force);pollDue('wifiTiming',3000,()=>window.fetchWifiTiming?.(),now,force)}
     else if(p==='panelDevice'||p==='panelDeviceDiag'||p==='panelPair')pollDue('s3',800,fetchS3,now,force);
     else if(p==='panelOta'||p==='panelAbout')pollDue('sys',2500,fetchSys,now,force);
     else if(p==='panelServiceModeSettings')pollDue('serviceMode',1500,fetchServiceMode,now,force);
@@ -2320,6 +2323,20 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
     if(otaJustUpdated)history.replaceState(null,'',location.pathname);
   }
   boot();
+})();</script>
+<script>(()=>{
+// Wi-Fi timing card (Wireless panel): /api/wifi/timing.
+const T={"hideD": "接入点开启达到设定时间后隐藏 SSID。", "on": "开"},$w=id=>document.getElementById(id);
+const setChk=(id,v)=>{const e=$w(id);if(e&&!e.dataset.busy)e.checked=!!v};
+const setVal=(id,v)=>{const e=$w(id);if(e&&document.activeElement!==e&&!e.dataset.dirty)e.value=String(v)};
+function render(d){if(!d||d.ok===false)return;setChk('wifiSlowToggle',d.slowStartEnabled);setChk('wifiHideToggle',d.hideEnabled);setVal('wifiStartDelay',d.startDelayS);setVal('wifiHideDelay',d.hideDelayS);const hd=$w('wifiHideDesc');if(hd)hd.textContent=T.hideD+(d.hiddenNow?' · '+T.on:'')}
+async function fetchWifiTiming(){try{render(await jget('/api/wifi/timing'))}catch(e){}}
+window.fetchWifiTiming=fetchWifiTiming;
+async function save(params,el){if(el)el.dataset.busy='1';try{const d=await featurePostJson('/api/wifi/timing?'+new URLSearchParams(params));if(el)delete el.dataset.busy;if('startDelayS'in params)['wifiStartDelay','wifiHideDelay'].forEach(i=>{const e=$w(i);if(e)delete e.dataset.dirty});render(d)}catch(e){if(el){delete el.dataset.busy;if(el.type==='checkbox')el.checked=!el.checked}fetchWifiTiming()}}
+['wifiStartDelay','wifiHideDelay'].forEach(i=>{const e=$w(i);if(e)e.oninput=()=>{e.dataset.dirty='1'}});
+const ws=$w('wifiSlowToggle');if(ws)ws.onchange=()=>save({slowStartEnabled:ws.checked?1:0},ws);
+const wh=$w('wifiHideToggle');if(wh)wh.onchange=()=>save({hideEnabled:wh.checked?1:0},wh);
+const ap=$w('wifiTimingApply');if(ap)ap.onclick=()=>{const a=Number($w('wifiStartDelay')?.value),b=Number($w('wifiHideDelay')?.value);if(!Number.isInteger(a)||a<0||a>600||!Number.isInteger(b)||b<0||b>3600)return;save({slowStartEnabled:$w('wifiSlowToggle')?.checked?1:0,startDelayS:a,hideEnabled:$w('wifiHideToggle')?.checked?1:0,hideDelayS:b})};
 })();</script>
 <script>(()=>{
   const q=id=>document.getElementById(id),sheet=q('selectSheet'),back=q('selectSheetBack'),list=q('selectSheetList');
